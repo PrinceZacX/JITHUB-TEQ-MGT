@@ -1103,12 +1103,12 @@ export function Dashboard({ user, data }: { user: { name: string; email: string 
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>RECEIPT</th>
-                      <th>CUSTOMER</th>
-                      <th>PAYMENT DATE</th>
-                      <th>METHOD</th>
-                      <th className="amount-col">AMOUNT · UGX</th>
-                      <th />
+                      <th scope="col">RECEIPT</th>
+                      <th scope="col">CUSTOMER</th>
+                      <th scope="col">PAYMENT DATE</th>
+                      <th scope="col">METHOD</th>
+                      <th scope="col" className="amount-col">AMOUNT · UGX</th>
+                      <th scope="col" />
                     </tr>
                   </thead>
                   <tbody>
