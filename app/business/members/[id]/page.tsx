@@ -194,19 +194,19 @@ export default function BusinessMembersPage({
 
   return (
     <div className="space-y-6">
-      {/* Toolbar header — compact, Liquid Glass functional layer */}
+      {/* Toolbar header — refined Liquid Glass with design system tokens */}
       <header className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl border border-jt-border/50 bg-jt-surface/80 backdrop-blur-md shadow-sm">
         <div>
-          <h1 className="text-lg font-semibold text-jt-text-strong tracking-tight">
+          <h1 className="text-lg font-semibold text-jt-text-strong tracking-tight leading-[1.25]">
             Business Members
           </h1>
-          <p className="text-sm text-jt-muted">
+          <p className="text-sm text-jt-muted/80 font-medium tracking-wider">
             Manage team access and permissions for {business?.name || 'this business'}
           </p>
         </div>
         <button
           onClick={() => setOpenInviteForm(true)}
-          className="primary-button px-4 py-2.5 text-sm font-medium min-h-[44px] min-w-[44px]"
+          className="primary-button px-4 py-2.5 text-sm font-medium min-h-[44px] min-w-[44px] focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
         >
           <Plus size={14} /> Invite Member
         </button>
@@ -325,16 +325,16 @@ export default function BusinessMembersPage({
                   <table className="w-full text-left">
                     <thead>
                       <tr className="border-b border-jt-border/50 bg-jt-surface/50 sticky top-0 z-10">
-                        <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
+                        <th scope="col" className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
                           Member
                         </th>
-                        <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
+                        <th scope="col" className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
                           Role
                         </th>
-                        <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
+                        <th scope="col" className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
                           Status
                         </th>
-                        <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider text-right">
+                        <th scope="col" className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider text-right">
                           Actions
                         </th>
                       </tr>
@@ -454,6 +454,7 @@ export default function BusinessMembersPage({
                     id="invite-email"
                     type="email"
                     required
+                    autoComplete="email"
                     className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
                     value={inviteForm.email}
                     onChange={(e) => setInviteForm({ ...inviteForm, email: e.target.value })}
@@ -469,6 +470,7 @@ export default function BusinessMembersPage({
                   </label>
                   <select
                     id="invite-role"
+                    autoComplete="role"
                     className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
                     value={inviteForm.role}
                     onChange={(e) => setInviteForm({ ...inviteForm, role: e.target.value as InviteRole })}
