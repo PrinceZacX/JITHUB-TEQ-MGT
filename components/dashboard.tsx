@@ -176,6 +176,7 @@ export function Dashboard({ user, data }: { user: { name: string; email: string 
   const [modal, setModal] = useState<
     'customer' | 'invoice' | 'payment' | 'expense' | 'catalogue' | null
   >(null);
+  const [isProfileDropdownOpen, setIsProfileDropdownOpen] = useState(false);
   const [selectedCatalogue, setSelectedCatalogue] = useState<CatalogueItem | null>(null);
   const [selectedCustomer, setSelectedCustomer] = useState<Data['customers'][number] | null>(null);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState('');
@@ -378,6 +379,20 @@ export function Dashboard({ user, data }: { user: { name: string; email: string 
     } finally {
       setBusy(false);
     }
+  }
+
+  function toggleProfileDropdown() {
+    setIsProfileDropdownOpen((prev) => !prev);
+  }
+
+  function closeProfileDropdown() {
+    setIsProfileDropdownOpen(false);
+  }
+
+  async function handleProfileSignOut() {
+    await authClient.signOut();
+    router.push('/sign-in');
+    router.refresh();
   }
 
   async function downloadReceiptPdf(receiptId: string) {
@@ -714,29 +729,55 @@ export function Dashboard({ user, data }: { user: { name: string; email: string 
             </div>
           </div>
           <div className="profile-row">
-            <span className="profile-avatar">
-              {user.name
-                ?.split(' ')
-                .map((part) => part[0])
-                .join('')
-                .slice(0, 2)
-                .toUpperCase() || 'JT'}
-            </span>
+            <div className="profile-avatar-wrapper">
+              <span className="profile-avatar">
+                {user.name
+                  ?.split(' ')
+                  .map((part) => part[0])
+                  .join('')
+                  .slice(0, 2)
+                  .toUpperCase() || 'JT'}
+              </span>
+            </div>
             <span className="profile-copy">
               <strong>{user.name || 'Account owner'}</strong>
               <small>{user.email}</small>
             </span>
-            <button
-              className="icon-button profile-more"
-              aria-label="Sign out"
-              onClick={async () => {
-                await authClient.signOut();
-                router.push('/sign-in');
-                router.refresh();
-              }}
-            >
-              <LogOut size={16} />
-            </button>
+            <div className="profile-dropdown">
+              <button
+                className="icon-button profile-more shadow-none focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
+                aria-label="Profile actions"
+                onClick={toggleProfileDropdown}
+              >
+                <MoreHorizontal size={16} />
+              </button>
+              {isProfileDropdownOpen && (
+                <div className="profile-dropdown-menu">
+                  <a
+                    href="#"
+                    className="profile-dropdown-item"
+                    onClick={closeProfileDropdown}
+                  >
+                    <Users size={14} className="profile-dropdown-svg" /> Profile
+                  </a>
+                  <a
+                    href="#"
+                    className="profile-dropdown-item"
+                    onClick={closeProfileDropdown}
+                  >
+                    <Settings2 size={14} className="profile-dropdown-svg" /> Settings
+                  </a>
+                  <hr className="profile-dropdown-divider" />
+                  <a
+                    href="#"
+                    className="profile-dropdown-item"
+                    onClick={handleProfileSignOut}
+                  >
+                    <LogOut size={14} className="profile-dropdown-svg" /> Sign Out
+                  </a>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </aside>
@@ -774,7 +815,7 @@ export function Dashboard({ user, data }: { user: { name: string; email: string 
               <i />
             </button>
             <span className="topbar-divider" />
-            <button className="topbar-user" onClick={() => setSection('Settings')}>
+            <button className="topbar-user" onClick={toggleProfileDropdown}>
               <span className="profile-avatar small-avatar">
                 {user.name?.[0]?.toUpperCase() || 'J'}
               </span>
