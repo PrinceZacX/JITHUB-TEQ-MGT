@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Plus, Search, Filter, ChevronDown, MoreHorizontal, X } from 'lucide-react';
+import { Plus, Search, Filter, ChevronDown, MoreHorizontal, X, ArrowLeft } from 'lucide-react';
 import {
   listServiceTickets,
   updateServiceTicket,
@@ -365,7 +365,16 @@ export default function ServiceDeskTicketsPage() {
             role="dialog"
             aria-modal="true"
           >
-            <div className="p-6 border-b border-jt-border/50 flex items-center justify-between">
+            <div className="p-6 border-b border-jt-border/50 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => (window.location.href = '/service-desk')}
+                  className="text-jt-muted hover:text-jt-primary transition-colors flex items-center gap-1 px-2 py-1 rounded hover:bg-jt-surface/50"
+                  title="Back to Dashboard"
+                >
+                  <ArrowLeft size={14} /> Dashboard
+                </button>
+              </div>
               <h2 className="text-xl font-bold text-jt-text">
                 {openTicket.ticket?.title || 'Ticket Details'}
               </h2>
