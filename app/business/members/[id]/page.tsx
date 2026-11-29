@@ -1,7 +1,7 @@
 ﻿'use client';
 
 import { useEffect, useState } from 'react';
-import { Plus, Mail, UserPlus, X } from 'lucide-react';
+import { Plus, X, AlertCircle, User, ShieldCheck } from 'lucide-react';
 import {
   createBusinessInvitation,
   revokeBusinessInvitation,
@@ -55,6 +55,7 @@ export default async function BusinessMembersPage({
   const [openInviteForm, setOpenInviteForm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
 
   type InviteForm = {
     email: string;
@@ -62,6 +63,21 @@ export default async function BusinessMembersPage({
   };
   const [inviteForm, setInviteForm] = useState<InviteForm>({ email: '', role: 'viewer' });
   const [submitting, setSubmitting] = useState(false);
+
+  // Keyboard navigation: Esc closes invite form and confirmation dialog
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        if (confirmRemove) {
+          setConfirmRemove(null);
+        } else if (openInviteForm) {
+          setOpenInviteForm(false);
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [openInviteForm, confirmRemove]);
 
   async function loadData() {
     setLoading(true);
@@ -147,14 +163,19 @@ export default async function BusinessMembersPage({
   }
 
   async function handleRemove(userId: string) {
-    if (!confirm('Are you sure you want to remove this member? This cannot be undone.')) return;
-    setError(null);
+    setConfirmRemove(userId);
+  }
+
+  async function handleConfirmRemove() {
+    if (!confirmRemove) return;
     try {
-      await removeMembership({ businessId, userId });
+      await removeMembership({ businessId, userId: confirmRemove });
       setSuccess('Member removed.');
       await loadData();
     } catch (err: any) {
       setError(err.message || 'Failed to remove member.');
+    } finally {
+      setConfirmRemove(null);
     }
   }
 
@@ -168,33 +189,46 @@ export default async function BusinessMembersPage({
     { value: 'viewer', label: 'Viewer (read-only)' },
   ];
 
-  const statusConfig: Record<string, { label: string; color: string }> = {
-    active: { label: 'Active', color: 'bg-green-100 text-green-700 border-green-200' },
-    suspended: { label: 'Suspended', color: 'bg-amber-100 text-amber-700 border-amber-200' },
-    removed: { label: 'Removed', color: 'bg-rose-100 text-rose-700 border-rose-200' },
-    pending: { label: 'Pending', color: 'bg-blue-100 text-blue-700 border-blue-200' },
+  const statusConfig: Record<string, { label: string; color: string; icon: string }> = {
+    active: { label: 'Active', color: 'bg-green-100 text-green-700 border-green-200', icon: 'check' },
+    suspended: { label: 'Suspended', color: 'bg-amber-100 text-amber-700 border-amber-200', icon: 'pause' },
+    removed: { label: 'Removed', color: 'bg-rose-100 text-rose-700 border-rose-200', icon: 'x' },
+    pending: { label: 'Pending', color: 'bg-blue-100 text-blue-700 border-blue-200', icon: 'clock' },
   };
 
   if (loading) {
     return (
-      <div className="p-6">
-        <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-bold text-jt-text">Business Members</h1>
-        </div>
-        <div className="flex items-center justify-center py-12">
-          <p className="text-sm text-jt-muted">Loading members...</p>
-        </div>
+      <div className="space-y-6">
+        <header className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl border border-jt-border/50 bg-jt-surface/80 backdrop-blur-md shadow-sm">
+          <div>
+            <h1 className="text-lg font-semibold text-jt-text-strong tracking-tight">
+              Business Members
+            </h1>
+          </div>
+        </header>
+        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
+          <div className="p-8 flex items-center justify-center gap-3">
+            <div className="h-5 w-24 rounded-full bg-jt-border/50 animate-pulse" />
+            <div className="h-5 w-48 rounded-full bg-jt-border/50 animate-pulse" />
+            <p className="text-sm text-jt-muted">Loading members…</p>
+          </div>
+        </section>
       </div>
     );
   }
 
   if (error && !business && !members.length) {
     return (
-      <div className="p-6">
-        <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-bold text-jt-text">Business Members</h1>
-        </div>
-        <div className="p-4 rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm">
+      <div className="space-y-6">
+        <header className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl border border-jt-border/50 bg-jt-surface/80 backdrop-blur-md shadow-sm">
+          <div>
+            <h1 className="text-lg font-semibold text-jt-text-strong tracking-tight">
+              Business Members
+            </h1>
+          </div>
+        </header>
+        <div className="p-3 rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm" role="alert">
+          <AlertCircle size={14} className="mr-2" />
           {error}
         </div>
       </div>
@@ -203,37 +237,46 @@ export default async function BusinessMembersPage({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      {/* Toolbar header — compact, Liquid Glass functional layer */}
+      <header className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl border border-jt-border/50 bg-jt-surface/80 backdrop-blur-md shadow-sm">
         <div>
-          <h1 className="text-2xl font-bold text-jt-text">Business Members</h1>
-          <p className="text-jt-muted text-sm">
+          <h1 className="text-lg font-semibold text-jt-text-strong tracking-tight">
+            Business Members
+          </h1>
+          <p className="text-sm text-jt-muted">
             Manage team access and permissions for {business?.name || 'this business'}
           </p>
         </div>
-        <button className="primary-button" onClick={() => setOpenInviteForm(true)}>
+        <button
+          onClick={() => setOpenInviteForm(true)}
+          className="primary-button px-4 py-2.5 text-sm font-medium min-h-[28px] min-w-[28px]"
+        >
           <Plus size={14} /> Invite Member
         </button>
-      </div>
+      </header>
 
       {error && (
-        <div className="p-3 rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm">
+        <div className="p-3 rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm" role="alert">
+          <AlertCircle size={14} className="mr-2" />
           {error}
         </div>
       )}
 
       {success && (
         <div className="p-3 rounded-lg border border-green-200 bg-green-50 text-green-700 text-sm">
+          <ShieldCheck size={14} className="mr-2" />
           {success}
         </div>
       )}
 
-      {business && (
+      {business ? (
         <>
           <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
             <div className="p-6 border-b border-jt-border/50">
               <h2 className="text-lg font-semibold text-jt-text">{business.name}</h2>
               <p className="text-sm text-jt-muted mt-1">
-                {business.email || 'No email'} · {business.city || 'No city'}{business.country ? `, ${business.country}` : ''}
+                {business.email || 'No email'} · {business.city || 'No city'}
+                {business.country ? `, ${business.country}` : ''}
               </p>
             </div>
             <div className="p-6">
@@ -256,14 +299,22 @@ export default async function BusinessMembersPage({
                       <span className="text-jt-text">{business.phone || '—'}</span>
                     </div>
                     <div className="flex justify-between text-sm">
+                      <span className="text-jt-muted">Address</span>
+                      <span className="text-jt-text truncate max-w-[200px]">
+                        {business.city || '—'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-sm">
                       <span className="text-jt-muted">Status</span>
                       <span
-                        className={`text-xs font-semibold border rounded-full px-2 py-0.5 ${
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border min-h-[20px] min-w-[20px] ${
                           business.status === 'active'
                             ? 'bg-green-100 text-green-700 border-green-200'
                             : 'bg-rose-100 text-rose-700 border-rose-200'
                         }`}
+                        aria-label={`Business status: ${business.status}`}
                       >
+                        <span className="w-1.5 h-1.5 rounded-full bg-current opacity-60" />
                         {business.status}
                       </span>
                     </div>
@@ -303,6 +354,7 @@ export default async function BusinessMembersPage({
             <div className="p-6">
               {members.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-10 text-center">
+                  <User size={36} className="text-jt-muted/50 mb-4" />
                   <p className="text-sm text-jt-muted mb-4">No team members yet.</p>
                   <button
                     className="primary-button"
@@ -316,24 +368,27 @@ export default async function BusinessMembersPage({
                   <table className="w-full text-left">
                     <thead>
                       <tr className="border-b border-jt-border/50 bg-jt-surface/50 sticky top-0 z-10">
-                        <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
+                        <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
                           Member
                         </th>
-                        <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
+                        <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
                           Role
                         </th>
-                        <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
+                        <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
                           Status
                         </th>
-                        <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider text-right">
+                        <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider text-right">
                           Actions
                         </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-jt-border/50">
-                      {members.map((member) => (
-                        <tr key={member.id} className="hover:bg-jt-surface/50 transition-colors">
-                          <td className="px-4 py-3">
+                      {members.map((member, i) => (
+                        <tr
+                          key={member.id}
+                          className={`hover:bg-jt-surface/50 transition-colors group border-b border-jt-border/50 last:border-0 ${i % 2 === 1 ? 'bg-jt-surface/30' : ''}`}
+                        >
+                          <td className="px-4 py-3.5">
                             <div className="flex items-center gap-3">
                               <div className="w-8 h-8 rounded-full bg-blue-50 flex items-center justify-center">
                                 <span className="text-blue-600 font-medium text-xs">
@@ -350,9 +405,10 @@ export default async function BusinessMembersPage({
                               </div>
                             </div>
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3.5">
                             <select
-                              className="border border-jt-border rounded-lg px-3 py-2 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
+                              aria-label={`Role for ${member.userName || 'member'}`}
+                              className="border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal transition-all min-h-[28px]"
                               value={member.role as InviteRole}
                               onChange={(e) =>
                                 handleUpdateRole(member.userId ?? '', e.target.value as InviteRole)
@@ -369,22 +425,24 @@ export default async function BusinessMembersPage({
                               <span className="ml-2 text-[10px] text-jt-muted">Owner</span>
                             )}
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3.5">
                             <span
-                              className={`px-2 py-0.5 rounded-full text-xs font-semibold border inline-block ${
-                                statusConfig[member.status]?.color ||
-                                statusConfig.pending.color
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border min-h-[20px] min-w-[20px] ${
+                                statusConfig[member.status]?.color || statusConfig.pending.color
                               }`}
+                              aria-label={`Status: ${statusConfig[member.status]?.label || member.status}`}
                             >
+                              <span className={`w-1.5 h-1.5 rounded-full bg-current opacity-60`} />
                               {statusConfig[member.status]?.label || member.status}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-right">
+                          <td className="px-4 py-3.5 text-right">
                             <div className="flex items-center gap-1">
                               {member.role !== 'owner' && member.status === 'active' && (
                                 <button
                                   onClick={() => handleSuspend(member.userId ?? '')}
-                                  className="row-action text-amber-600 hover:bg-amber-50"
+                                  className="row-action text-amber-600 hover:bg-amber-50 focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
+                                  aria-label="Suspend member"
                                   title="Suspend member"
                                 >
                                   Suspend
@@ -393,7 +451,8 @@ export default async function BusinessMembersPage({
                               {member.role !== 'owner' && (
                                 <button
                                   onClick={() => handleRemove(member.userId ?? '')}
-                                  className="row-action text-rose-600 hover:bg-rose-50"
+                                  className="row-action text-rose-600 hover:bg-rose-50 focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2"
+                                  aria-label="Remove member"
                                   title="Remove member"
                                 >
                                   Remove
@@ -410,21 +469,32 @@ export default async function BusinessMembersPage({
             </div>
           </section>
         </>
-      )}
+      ) : null}
 
       {openInviteForm && (
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
+        <section
+          className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="invite-dialog-title"
+        >
           <div className="p-6 border-b border-jt-border/50">
-            <h3 className="text-lg font-semibold text-jt-text">Invite New Member</h3>
+            <h3 id="invite-dialog-title" className="text-lg font-semibold text-jt-text">
+              Invite New Member
+            </h3>
           </div>
           <div className="p-6">
             <form onSubmit={handleInviteSubmit} className="space-y-5">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div>
-                  <label className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5">
+                  <label
+                    htmlFor="invite-email"
+                    className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5"
+                  >
                     Email Address
                   </label>
                   <input
+                    id="invite-email"
                     type="email"
                     required
                     className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
@@ -434,10 +504,14 @@ export default async function BusinessMembersPage({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5">
+                  <label
+                    htmlFor="invite-role"
+                    className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5"
+                  >
                     Role
                   </label>
                   <select
+                    id="invite-role"
                     className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
                     value={inviteForm.role}
                     onChange={(e) => setInviteForm({ ...inviteForm, role: e.target.value as InviteRole })}
@@ -464,16 +538,52 @@ export default async function BusinessMembersPage({
               <div className="flex gap-3">
                 <button
                   type="button"
-                  className="button-secondary flex-1"
+                  className="button-secondary flex-1 px-4 py-2.5 text-sm font-medium min-h-[28px]"
                   onClick={() => setOpenInviteForm(false)}
                 >
                   Cancel
                 </button>
-                <button type="submit" className="primary-button flex-1" disabled={submitting}>
-                  {submitting ? 'Sending...' : 'Send Invitation'}
+                <button type="submit" className="primary-button flex-1 px-4 py-2.5 text-sm font-medium min-h-[28px]" disabled={submitting}>
+                  {submitting ? 'Sending…' : 'Send Invitation'}
                 </button>
               </div>
             </form>
+          </div>
+        </section>
+      )}
+
+      {/* Confirmation dialog for member removal */}
+      {confirmRemove && (
+        <section
+          className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-remove-title"
+        >
+          <div className="p-6 border-b border-jt-border/50">
+            <h3 id="confirm-remove-title" className="text-lg font-semibold text-jt-text-strong">
+              Remove Member
+            </h3>
+          </div>
+          <div className="p-6">
+            <p className="text-sm text-jt-text">
+              Are you sure you want to remove this member? This cannot be undone.
+            </p>
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                onClick={() => setConfirmRemove(null)}
+                className="px-4 py-2.5 text-sm font-medium text-jt-muted hover:bg-jt-surface/50 rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleConfirmRemove}
+                disabled={submitting}
+                className="px-4 py-2.5 text-sm font-medium text-white bg-jt-teal hover:bg-jt-teal-dark rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2 disabled:opacity-50"
+              >
+                {submitting ? 'Processing…' : 'Remove Member'}
+              </button>
+            </div>
           </div>
         </section>
       )}
