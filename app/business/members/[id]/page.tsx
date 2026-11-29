@@ -1,13 +1,7 @@
 ﻿'use client';
 
 import { use, useEffect, useState } from 'react';
-import { Plus, Mail, UserPlus, X } from 'lucide-react';
-import {
-  createBusinessInvitation,
-  revokeBusinessInvitation,
-  resendBusinessInvitation,
-  listServiceDeskMembers,
-} from '@/app/actions/service-desk';
+import { Plus } from 'lucide-react';
 import {
   listBusinesses,
   listBusinessMembers as listBizMembers,
@@ -16,7 +10,6 @@ import {
   suspendMembership,
   removeMembership,
 } from '@/app/actions/finance';
-import Link from 'next/link';
 
 type InviteRole =
   | 'owner'
@@ -44,7 +37,7 @@ type Business = {
   email: string | null;
   phone: string | null;
   city: string | null;
-  country: string;
+  country: string | null;
   currency: string | null;
   status: string;
   createdAt: Date;
@@ -58,7 +51,6 @@ export default function BusinessMembersPage({
   const { id: businessId } = use(params);
   const [business, setBusiness] = useState<Business | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
-  const [loading, setLoading] = useState(true);
   const [openInviteForm, setOpenInviteForm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -71,7 +63,6 @@ export default function BusinessMembersPage({
   const [submitting, setSubmitting] = useState(false);
 
   async function loadData() {
-    setLoading(true);
     setError(null);
     try {
       const businesses = await listBusinesses();
@@ -84,7 +75,7 @@ export default function BusinessMembersPage({
           email: biz.email || null,
           phone: biz.phone || null,
           city: biz.city || null,
-          country: biz.country,
+          country: biz.country || null,
           currency: biz.currency || null,
           status: biz.status,
           createdAt: biz.createdAt,
@@ -104,8 +95,6 @@ export default function BusinessMembersPage({
       );
     } catch (err: any) {
       setError(err.message || 'Failed to load business members.');
-    } finally {
-      setLoading(false);
     }
   }
 
@@ -182,32 +171,6 @@ export default function BusinessMembersPage({
     pending: { label: 'Pending', color: 'bg-blue-100 text-blue-700 border-blue-200' },
   };
 
-  if (loading) {
-    return (
-      <div className="p-6">
-        <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-bold text-jt-text">Business Members</h1>
-        </div>
-        <div className="flex items-center justify-center py-12">
-          <p className="text-sm text-jt-muted">Loading members...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (error && !business && !members.length) {
-    return (
-      <div className="p-6">
-        <div className="flex items-center justify-between">
-          <h1 className="text-2xl font-bold text-jt-text">Business Members</h1>
-        </div>
-        <div className="p-4 rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm">
-          {error}
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -234,7 +197,7 @@ export default function BusinessMembersPage({
         </div>
       )}
 
-      {business && (
+      {business ? (
         <>
           <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
             <div className="p-6 border-b border-jt-border/50">
@@ -262,6 +225,12 @@ export default function BusinessMembersPage({
                     <div className="flex justify-between text-sm">
                       <span className="text-jt-muted">Phone</span>
                       <span className="text-jt-text">{business.phone || '—'}</span>
+                    </div>
+                    <div className="flex justify-between text-sm">
+                      <span className="text-jt-muted">Address</span>
+                      <span className="text-jt-text truncate max-w-[200px]">
+                        {business.city || '—'}
+                      </span>
                     </div>
                     <div className="flex justify-between text-sm">
                       <span className="text-jt-muted">Status</span>
@@ -414,7 +383,7 @@ export default function BusinessMembersPage({
             </div>
           </section>
         </>
-      )}
+      ) : null}
 
       {openInviteForm && (
         <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
@@ -444,9 +413,7 @@ export default function BusinessMembersPage({
                   <select
                     className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
                     value={inviteForm.role}
-                    onChange={(e) =>
-                      setInviteForm({ ...inviteForm, role: e.target.value as InviteRole })
-                    }
+                    onChange={(e) => setInviteForm({ ...inviteForm, role: e.target.value as InviteRole })}
                   >
                     {roleOptions.map((r) => (
                       <option key={r.value} value={r.value}>
@@ -460,10 +427,7 @@ export default function BusinessMembersPage({
                 <p className="text-xs text-jt-muted mb-2">Role descriptions:</p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-4">
                   {roleOptions.map((r) => (
-                    <div
-                      key={r.value}
-                      className="flex items-start gap-2 p-2 rounded-lg border border-jt-border/50 bg-jt-surface/50"
-                    >
+                    <div key={r.value} className="flex items-start gap-2 p-2 rounded-lg border border-jt-border/50 bg-jt-surface/50">
                       <span className="text-[10px] font-semibold text-jt-muted">{r.value}</span>
                       <span className="text-[10px] text-jt-muted">{r.label}</span>
                     </div>
