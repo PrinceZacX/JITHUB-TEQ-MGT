@@ -206,7 +206,7 @@ export default function BusinessMembersPage({
         </div>
         <button
           onClick={() => setOpenInviteForm(true)}
-          className="primary-button px-4 py-2.5 text-sm font-medium min-h-[28px] min-w-[28px]"
+          className="primary-button px-4 py-2.5 text-sm font-medium min-h-[44px] min-w-[44px]"
         >
           <Plus size={14} /> Invite Member
         </button>
