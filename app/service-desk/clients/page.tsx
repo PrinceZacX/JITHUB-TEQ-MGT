@@ -106,18 +106,23 @@ export default function ServiceDeskClientsPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-jt-text">Client Management</h1>
+    <div className="space-y-6 md:space-y-12">
+      <header className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-center">
+        <div className="flex-1">
+          <h1 className="text-2xl md:text-[34px] font-bold text-jt-text">
+            Client Management
+          </h1>
           <p className="text-jt-muted text-sm">
             Manage client access and invitations to your service desk
           </p>
         </div>
-        <button className="primary-button" onClick={() => setOpenInviteForm(true)}>
+        <button
+          className="primary-button px-4 py-2.5 text-sm font-medium min-h-[44px] min-w-[44px]"
+          onClick={() => setOpenInviteForm(true)}
+        >
           <Plus size={14} /> Invite Client
         </button>
-      </div>
+      </header>
 
       {openInviteForm && (
         <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
