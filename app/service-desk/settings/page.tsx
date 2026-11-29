@@ -125,18 +125,23 @@ export default function ServiceDeskSettingsPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-jt-text">SLA Policies</h1>
+    <div className="space-y-6 md:space-y-12">
+      <header className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-center">
+        <div className="flex-1">
+          <h1 className="text-2xl md:text-[34px] font-bold text-jt-text">
+            SLA Policies
+          </h1>
           <p className="text-jt-muted text-sm">
             Manage service level agreements for your support team
           </p>
         </div>
-        <button className="primary-button" onClick={openCreate}>
+        <button
+          className="primary-button px-4 py-2.5 text-sm font-medium min-h-[44px] min-w-[44px]"
+          onClick={openCreate}
+        >
           <Plus size={14} /> Create Policy
         </button>
-      </div>
+      </header>
 
       {openForm && (
         <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
