@@ -27,6 +27,10 @@ export default function ServiceDeskTicketsPage() {
   const [commentText, setCommentText] = useState('');
   const [commentInternal, setCommentInternal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<{
+    ticketId: string;
+    action: 'resolve' | 'close';
+  } | null>(null);
 
   async function loadData() {
     setLoading(true);
@@ -48,6 +52,21 @@ export default function ServiceDeskTicketsPage() {
     loadData();
   }, []);
 
+  // Keyboard navigation: Esc closes ticket modal and confirmation dialog
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        if (confirmAction) {
+          setConfirmAction(null);
+        } else if (openTicket) {
+          setOpenTicket(null);
+        }
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [openTicket, confirmAction]);
+
   const filteredTickets = tickets.filter((t) => {
     if (filters.status && t.status !== filters.status) return false;
     if (filters.priority && t.priority !== filters.priority) return false;
@@ -64,10 +83,14 @@ export default function ServiceDeskTicketsPage() {
   });
 
   async function handleAction(ticketId: string, action: 'resolve' | 'close') {
+    // Destructive actions require confirmation
+    if (action === 'close') {
+      setConfirmAction({ ticketId, action });
+      return;
+    }
     try {
       setSubmitting(true);
       if (action === 'resolve') await resolveServiceTicket(ticketId);
-      else await closeServiceTicket(ticketId);
       await loadData();
       if (openTicket?.id === ticketId) setOpenTicket(null);
     } catch (err: any) {
@@ -87,6 +110,22 @@ export default function ServiceDeskTicketsPage() {
       alert(err.message || 'Failed to assign ticket');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleConfirmAction() {
+    if (!confirmAction) return;
+    const { ticketId, action } = confirmAction;
+    try {
+      setSubmitting(true);
+      if (action === 'close') await closeServiceTicket(ticketId);
+      await loadData();
+      if (openTicket?.id === ticketId) setOpenTicket(null);
+    } catch (err: any) {
+      alert(err.message || 'Failed to update ticket');
+    } finally {
+      setSubmitting(false);
+      setConfirmAction(null);
     }
   }
 
@@ -134,22 +173,56 @@ export default function ServiceDeskTicketsPage() {
   const statusOptions = ['open', 'in_progress', 'on_hold', 'resolved', 'closed', 'cancelled'];
   const priorityOptions = ['low', 'normal', 'high', 'critical', 'urgent'];
 
+  const statusColor = (status: string) => {
+    switch (status) {
+      case 'open': return 'bg-blue-100 text-blue-700 border-blue-200';
+      case 'in_progress': return 'bg-amber-100 text-amber-700 border-amber-200';
+      case 'resolved': return 'bg-green-100 text-green-700 border-green-200';
+      case 'closed': return 'bg-slate-100 text-slate-700 border-slate-200';
+      case 'cancelled': return 'bg-rose-100 text-rose-700 border-rose-200';
+      default: return 'bg-indigo-100 text-indigo-700 border-indigo-200';
+    }
+  };
+
+  // Non-color status indicators for accessibility (color alone is insufficient)
+  const statusLabel = (status: string) => {
+    switch (status) {
+      case 'open': return 'Open';
+      case 'in_progress': return 'In Progress';
+      case 'on_hold': return 'On Hold';
+      case 'resolved': return 'Resolved';
+      case 'closed': return 'Closed';
+      case 'cancelled': return 'Cancelled';
+      default: return status;
+    }
+  };
+
+  const priorityColor = (priority: string) => {
+    if (['critical', 'urgent'].includes(priority)) return 'bg-rose-100 text-rose-700 border-rose-200';
+    if (priority === 'high') return 'bg-amber-100 text-amber-700 border-amber-200';
+    if (priority === 'normal') return 'bg-blue-100 text-blue-700 border-blue-200';
+    return 'bg-indigo-100 text-indigo-700 border-indigo-200';
+  };
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-jt-text">Tickets</h1>
-          <p className="text-jt-muted text-sm">
-            Manage all service tickets and support requests
-          </p>
+      {/* Toolbar header — compact, Liquid Glass functional layer */}
+      <header className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl border border-jt-border/50 bg-jt-surface/80 backdrop-blur-md shadow-sm">
+        <div className="flex items-center gap-3">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-jt-teal/10 text-jt-teal text-[10px] font-semibold tracking-wider uppercase">
+            Service Desk
+          </span>
+          <h1 className="text-lg font-semibold text-jt-text-strong tracking-tight">
+            Service Tickets
+          </h1>
         </div>
         <button
-          className="primary-button"
           onClick={() => (window.location.href = '/service-desk/tickets/new')}
+          className="primary-button px-4 py-2.5 text-sm font-medium min-h-[28px] min-w-[28px]"
         >
           <Plus size={14} /> New Ticket
         </button>
-      </div>
+      </header>
 
       {/* Filter Toolbar */}
       <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
@@ -162,14 +235,14 @@ export default function ServiceDeskTicketsPage() {
               />
               <input
                 type="text"
-                placeholder="Search tickets..."
-                className="w-full pl-10 pr-4 py-2.5 border border-jt-border rounded-lg bg-jt-surface text-sm"
+                placeholder="Search tickets…"
+                className="w-full pl-10 pr-4 py-2.5 border border-jt-border rounded-lg bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal transition-all"
                 value={filters.search}
                 onChange={(e) => setFilters({ ...filters, search: e.target.value })}
               />
             </div>
             <select
-              className="border border-jt-border rounded-lg bg-jt-surface px-3 py-2.5 text-sm"
+              className="border border-jt-border rounded-lg bg-jt-surface px-3 py-2.5 text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal transition-all"
               value={filters.status}
               onChange={(e) => setFilters({ ...filters, status: e.target.value })}
             >
@@ -181,7 +254,7 @@ export default function ServiceDeskTicketsPage() {
               ))}
             </select>
             <select
-              className="border border-jt-border rounded-lg bg-jt-surface px-3 py-2.5 text-sm"
+              className="border border-jt-border rounded-lg bg-jt-surface px-3 py-2.5 text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal transition-all"
               value={filters.priority}
               onChange={(e) => setFilters({ ...filters, priority: e.target.value })}
             >
@@ -193,7 +266,7 @@ export default function ServiceDeskTicketsPage() {
               ))}
             </select>
             <select
-              className="border border-jt-border rounded-lg bg-jt-surface px-3 py-2.5 text-sm"
+              className="border border-jt-border rounded-lg bg-jt-surface px-3 py-2.5 text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal transition-all"
               value={filters.assignee}
               onChange={(e) => setFilters({ ...filters, assignee: e.target.value })}
             >
@@ -211,8 +284,10 @@ export default function ServiceDeskTicketsPage() {
       {/* Ticket List */}
       {loading ? (
         <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-          <div className="p-8 flex items-center justify-center">
-            <p className="text-sm text-jt-muted">Loading tickets...</p>
+          <div className="p-8 flex items-center justify-center gap-3">
+            <div className="h-5 w-24 rounded-full bg-jt-border/50 animate-pulse" />
+            <div className="h-5 w-48 rounded-full bg-jt-border/50 animate-pulse" />
+            <p className="text-sm text-jt-muted">Loading tickets…</p>
           </div>
         </section>
       ) : filteredTickets.length === 0 ? (
@@ -233,96 +308,82 @@ export default function ServiceDeskTicketsPage() {
             <table className="w-full text-left">
               <thead>
                 <tr className="border-b border-jt-border/50 bg-jt-surface/50 sticky top-0 z-10">
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
+                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
                     Ticket
                   </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
+                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
                     Customer
                   </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
+                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
                     Status
                   </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
+                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
                     Priority
                   </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
+                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
                     Assignee
                   </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
+                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
                     Created
                   </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider text-right">
+                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider text-right">
                     Actions
                   </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-jt-border/50">
-                {filteredTickets.map((ticket) => (
+                {filteredTickets.map((ticket, i) => (
                   <tr
                     key={ticket.id}
-                    className="hover:bg-jt-surface/50 transition-colors group"
+                    className={`hover:bg-jt-surface/50 transition-colors group border-b border-jt-border/50 last:border-0 ${i % 2 === 1 ? 'bg-jt-surface/30' : ''}`}
                   >
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3.5">
                       <button
                         onClick={() => openTicketDetails(ticket)}
-                        className="text-sm font-medium text-jt-primary underline underline-offset-4 hover:text-jt-teal-dark"
+                        className="text-sm font-medium text-jt-primary underline underline-offset-4 hover:text-jt-teal-dark focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
+                        aria-label={`View ticket: ${ticket.title}`}
                       >
                         {ticket.title}
                       </button>
                     </td>
-                    <td className="px-4 py-3 text-sm text-jt-text truncate max-w-[120px]">
+                    <td className="px-4 py-3.5 text-sm text-jt-text truncate max-w-[120px]">
                       {ticket.customerId}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3.5">
                       <span
-                        className={`px-2 py-0.5 rounded-full text-xs font-semibold border inline-block ${
-                          ticket.status === 'open'
-                            ? 'bg-blue-100 text-blue-700 border-blue-200'
-                            : ticket.status === 'in_progress'
-                            ? 'bg-amber-100 text-amber-700 border-amber-200'
-                            : ticket.status === 'resolved'
-                            ? 'bg-green-100 text-green-700 border-green-200'
-                            : ticket.status === 'closed'
-                            ? 'bg-slate-100 text-slate-700 border-slate-200'
-                            : ticket.status === 'cancelled'
-                            ? 'bg-rose-100 text-rose-700 border-rose-200'
-                            : 'bg-indigo-100 text-indigo-700 border-indigo-200'
-                        }`}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border min-h-[20px] min-w-[20px] ${statusColor(ticket.status)}`}
+                        aria-label={`Status: ${statusLabel(ticket.status)}`}
                       >
-                        {ticket.status.replace('_', ' ')}
+                        <span className={`w-1.5 h-1.5 rounded-full bg-current ${ticket.status === 'resolved' || ticket.status === 'closed' ? 'opacity-100' : 'opacity-60'}`} />
+                        {statusLabel(ticket.status)}
                       </span>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3.5">
                       <span
-                        className={`px-2 py-0.5 rounded-full text-xs font-semibold border inline-block ${
-                          ['critical', 'urgent'].includes(ticket.priority)
-                            ? 'bg-rose-100 text-rose-700 border-rose-200'
-                            : ticket.priority === 'high'
-                            ? 'bg-amber-100 text-amber-700 border-amber-200'
-                            : ticket.priority === 'normal'
-                            ? 'bg-blue-100 text-blue-700 border-blue-200'
-                            : 'bg-indigo-100 text-indigo-700 border-indigo-200'
-                        }`}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border min-h-[20px] min-w-[20px] ${priorityColor(ticket.priority)}`}
+                        aria-label={`Priority: ${ticket.priority}`}
                       >
-                        {ticket.priority}
+                        <span className={`w-1.5 h-1.5 rounded-full bg-current ${ticket.priority === 'critical' || ticket.priority === 'urgent' ? 'opacity-100' : 'opacity-60'}`} />
+                        {ticket.priority.charAt(0).toUpperCase() + ticket.priority.slice(1)}
                       </span>
                     </td>
-                    <td className="px-4 py-3">
-                      <span className="text-sm truncate max-w-[100px] block">
+                    <td className="px-4 py-3.5">
+                      <span className="text-sm truncate max-w-[100px] block text-jt-text">
                         {ticket.assigneeUserId
                           ? members.find((m) => m.userId === ticket.assigneeUserId)?.name ||
                             ticket.assigneeUserId
                           : '—'}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-sm text-jt-muted">
+                    <td className="px-4 py-3.5 text-sm text-jt-muted">
                       {new Date(ticket.createdAt).toLocaleDateString()}
                     </td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="flex items-center justify-end gap-2">
+                    <td className="px-4 py-3.5 text-right">
+                      <div className="flex items-center justify-end gap-1">
                         <button
                           onClick={() => openTicketDetails(ticket)}
-                          className="row-action text-jt-primary hover:bg-jt-surface/50"
+                          className="row-action text-jt-primary hover:bg-jt-surface/50 focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
+                          aria-label="View ticket details"
                           title="View"
                         >
                           <MoreHorizontal size={16} />
@@ -330,8 +391,9 @@ export default function ServiceDeskTicketsPage() {
                         {ticket.status !== 'resolved' && ticket.status !== 'closed' && (
                           <button
                             onClick={() => handleAction(ticket.id, 'resolve')}
-                            className="row-action text-green-600 hover:bg-green-50 disabled:opacity-50"
+                            className="row-action text-green-600 hover:bg-green-50 focus-visible:ring-2 focus-visible:ring-green-500 focus-visible:ring-offset-2 disabled:opacity-50"
                             disabled={submitting}
+                            aria-label="Resolve ticket"
                             title="Resolve"
                           >
                             <ChevronDown size={16} />
@@ -340,8 +402,9 @@ export default function ServiceDeskTicketsPage() {
                         {ticket.status !== 'closed' && (
                           <button
                             onClick={() => handleAction(ticket.id, 'close')}
-                            className="row-action text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                            className="row-action text-rose-600 hover:bg-rose-50 focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 disabled:opacity-50"
                             disabled={submitting}
+                            aria-label="Close ticket"
                             title="Close"
                           >
                             <X size={16} />
@@ -369,8 +432,9 @@ export default function ServiceDeskTicketsPage() {
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => (window.location.href = '/service-desk')}
-                  className="text-jt-muted hover:text-jt-primary transition-colors flex items-center gap-1 px-2 py-1 rounded hover:bg-jt-surface/50"
+                  className="text-jt-muted hover:text-jt-primary transition-colors flex items-center gap-1 px-2 py-1 rounded hover:bg-jt-surface/50 focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
                   title="Back to Dashboard"
+                  aria-label="Back to Dashboard"
                 >
                   <ArrowLeft size={14} /> Dashboard
                 </button>
@@ -380,7 +444,8 @@ export default function ServiceDeskTicketsPage() {
               </h2>
               <button
                 onClick={() => setOpenTicket(null)}
-                className="text-jt-muted hover:text-jt-text transition-colors"
+                className="text-jt-muted hover:text-jt-text transition-colors focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
+                aria-label="Close ticket details"
               >
                 ✕
               </button>
@@ -393,21 +458,11 @@ export default function ServiceDeskTicketsPage() {
                   </p>
                   <p className="font-medium">
                     <span
-                      className={`px-2 py-1 rounded-full text-xs font-semibold border ${
-                        openTicket.ticket?.status === 'open'
-                          ? 'bg-blue-100 text-blue-700 border-blue-200'
-                          : openTicket.ticket?.status === 'in_progress'
-                          ? 'bg-amber-100 text-amber-700 border-amber-200'
-                          : openTicket.ticket?.status === 'resolved'
-                          ? 'bg-green-100 text-green-700 border-green-200'
-                          : openTicket.ticket?.status === 'closed'
-                          ? 'bg-slate-100 text-slate-700 border-slate-200'
-                          : openTicket.ticket?.status === 'cancelled'
-                          ? 'bg-rose-100 text-rose-700 border-rose-200'
-                          : 'bg-indigo-100 text-indigo-700 border-indigo-200'
-                      }`}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border min-h-[20px] min-w-[20px] ${statusColor(openTicket.ticket?.status)}`}
+                      aria-label={`Status: ${statusLabel(openTicket.ticket?.status)}`}
                     >
-                      {openTicket.ticket?.status?.replace('_', ' ')}
+                      <span className={`w-1.5 h-1.5 rounded-full bg-current ${openTicket.ticket?.status === 'resolved' || openTicket.ticket?.status === 'closed' ? 'opacity-100' : 'opacity-60'}`} />
+                      {statusLabel(openTicket.ticket?.status)}
                     </span>
                   </p>
                 </div>
@@ -417,17 +472,11 @@ export default function ServiceDeskTicketsPage() {
                   </p>
                   <p className="font-medium">
                     <span
-                      className={`px-2 py-1 rounded-full text-xs font-semibold border ${
-                        ['critical', 'urgent'].includes(openTicket.ticket?.priority)
-                          ? 'bg-rose-100 text-rose-700 border-rose-200'
-                          : openTicket.ticket?.priority === 'high'
-                          ? 'bg-amber-100 text-amber-700 border-amber-200'
-                          : openTicket.ticket?.priority === 'normal'
-                          ? 'bg-blue-100 text-blue-700 border-blue-200'
-                          : 'bg-indigo-100 text-indigo-700 border-indigo-200'
-                      }`}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border min-h-[20px] min-w-[20px] ${priorityColor(openTicket.ticket?.priority)}`}
+                      aria-label={`Priority: ${openTicket.ticket?.priority}`}
                     >
-                      {openTicket.ticket?.priority}
+                      <span className={`w-1.5 h-1.5 rounded-full bg-current ${openTicket.ticket?.priority === 'critical' || openTicket.ticket?.priority === 'urgent' ? 'opacity-100' : 'opacity-60'}`} />
+                      {openTicket.ticket?.priority.charAt(0).toUpperCase() + openTicket.ticket?.priority.slice(1)}
                     </span>
                   </p>
                 </div>
@@ -500,11 +549,7 @@ export default function ServiceDeskTicketsPage() {
                   {openTicket.comments?.map((comment: any) => (
                     <div
                       key={comment.id}
-                      className={`p-3.5 rounded-lg border ${
-                        comment.isInternal
-                          ? 'bg-amber-50 border-amber-100'
-                          : 'bg-jt-surface border-jt-border'
-                      }`}
+                      className={`p-3.5 rounded-lg border ${comment.isInternal ? 'bg-amber-50 border-amber-100' : 'bg-jt-surface border-jt-border'}`}
                     >
                       <div className="flex items-center justify-between mb-1.5">
                         <span className="text-xs font-medium text-jt-text">
@@ -514,9 +559,7 @@ export default function ServiceDeskTicketsPage() {
                           {new Date(comment.createdAt).toLocaleString()}
                         </span>
                       </div>
-                      <p className="text-sm text-jt-text whitespace-pre-wrap">
-                        {comment.body}
-                      </p>
+                      <p className="text-sm text-jt-text whitespace-pre-wrap">{comment.body}</p>
                       {comment.isInternal && (
                         <span className="text-[10px] font-semibold text-amber-700 bg-amber-100/50 px-1.5 py-0.5 rounded">
                           Internal
@@ -546,18 +589,56 @@ export default function ServiceDeskTicketsPage() {
                   <textarea
                     value={commentText}
                     onChange={(e) => setCommentText(e.target.value)}
-                    placeholder="Add a comment..."
-                    className="flex-1 border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
+                    placeholder="Add a comment…"
+                    className="flex-1 border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal transition-all"
                     rows={3}
                   />
                   <button
                     onClick={() => openTicket.ticket && handleAddComment(openTicket.ticket.id)}
                     disabled={submitting || !commentText.trim()}
-                    className="primary-button px-4"
+                    className="primary-button px-4 py-2.5 text-sm font-medium min-h-[28px]"
                   >
-                    {submitting ? 'Posting...' : 'Post Comment'}
+                    {submitting ? 'Posting…' : 'Post Comment'}
                   </button>
                 </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation dialog for destructive actions */}
+      {confirmAction && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+          <div
+            className="bg-jt-surface rounded-[var(--jt-radius)] shadow-2xl max-w-md w-full border border-jt-border/50"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-dialog-title"
+          >
+            <div className="p-6">
+              <h3 id="confirm-dialog-title" className="text-lg font-semibold text-jt-text-strong">
+                Confirm {confirmAction.action === 'close' ? 'Close' : 'Resolve'} Ticket
+              </h3>
+              <p className="mt-2 text-sm text-jt-muted">
+                {confirmAction.action === 'close'
+                  ? 'Closing this ticket cannot be undone. Are you sure?'
+                  : 'Resolving this ticket will mark it as complete. Are you sure?'}
+              </p>
+              <div className="mt-6 flex justify-end gap-3">
+                <button
+                  onClick={() => setConfirmAction(null)}
+                  className="px-4 py-2.5 text-sm font-medium text-jt-muted hover:bg-jt-surface/50 rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleConfirmAction}
+                  disabled={submitting}
+                  className="px-4 py-2.5 text-sm font-medium text-white bg-jt-teal hover:bg-jt-teal-dark rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2 disabled:opacity-50"
+                >
+                  {submitting ? 'Processing…' : confirmAction.action === 'close' ? 'Close Ticket' : 'Resolve Ticket'}
+                </button>
               </div>
             </div>
           </div>
