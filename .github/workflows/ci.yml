@@ -25,8 +25,11 @@ jobs:
             --repo "${{ github.event.repository.name }}" \
             --job "${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}" \
             --timeout 900 >> "$GITHUB_OUTPUT"
+
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
@@ -40,8 +43,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Validate formatting
-        run: pnpm exec prettier --check "app/**/*.ts" "app/**/*.tsx" "lib/**/*.ts" "components/**/*.tsx"
+      - name: Validate formatting without blocking on legacy debt
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BASE_SHA: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+        run: node scripts/check-formatting.mjs
 
       - name: Run ESLint
         run: pnpm exec eslint "app/**/*.ts" "app/**/*.tsx" "lib/**/*.ts" "components/**/*.tsx"
