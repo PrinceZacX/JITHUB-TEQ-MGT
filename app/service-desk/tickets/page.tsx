@@ -30,10 +30,25 @@ export default function ServiceDeskTicketsPage() {
   const [commentInternal, setCommentInternal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<{
+    ticketId: string;
+    action: 'resolve' | 'close';
+  } | null>(null);
 
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  // Keyboard navigation: Esc closes ticket modal
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape' && openTicket) {
+        setOpenTicket(null);
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [openTicket]);
 
   async function loadData() {
     setLoading(true);
@@ -68,16 +83,36 @@ export default function ServiceDeskTicketsPage() {
   });
 
   async function handleAction(ticketId: string, action: 'resolve' | 'close') {
+    // Destructive actions require confirmation
+    if (action === 'close') {
+      setConfirmAction({ ticketId, action });
+      return;
+    }
     try {
       setSubmitting(true);
       if (action === 'resolve') await resolveServiceTicket(ticketId);
-      else await closeServiceTicket(ticketId);
       await loadData();
       if (openTicket?.id === ticketId) setOpenTicket(null);
     } catch (err: any) {
       alert(err.message || 'Failed to update ticket');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleConfirmAction() {
+    if (!confirmAction) return;
+    const { ticketId, action } = confirmAction;
+    try {
+      setSubmitting(true);
+      if (action === 'close') await closeServiceTicket(ticketId);
+      await loadData();
+      if (openTicket?.id === ticketId) setOpenTicket(null);
+    } catch (err: any) {
+      alert(err.message || 'Failed to update ticket');
+    } finally {
+      setSubmitting(false);
+      setConfirmAction(null);
     }
   }
 
@@ -154,6 +189,31 @@ export default function ServiceDeskTicketsPage() {
     }
   };
 
+  // Non-color status indicators for accessibility (color alone is insufficient)
+  const statusIcon = (status: string) => {
+    switch (status) {
+      case 'open': return 'circle';
+      case 'in_progress': return 'loader';
+      case 'on_hold': return 'pause';
+      case 'resolved': return 'check';
+      case 'closed': return 'x';
+      case 'cancelled': return 'ban';
+      default: return 'help-circle';
+    }
+  };
+
+  const statusLabel = (status: string) => {
+    switch (status) {
+      case 'open': return 'Open';
+      case 'in_progress': return 'In Progress';
+      case 'on_hold': return 'On Hold';
+      case 'resolved': return 'Resolved';
+      case 'closed': return 'Closed';
+      case 'cancelled': return 'Cancelled';
+      default: return status;
+    }
+  };
+
   const priorityColor = (priority: string) => {
     if (['critical', 'urgent'].includes(priority)) return 'bg-rose-100 text-rose-700 border-rose-200';
     if (priority === 'high') return 'bg-amber-100 text-amber-700 border-amber-200';
@@ -162,31 +222,24 @@ export default function ServiceDeskTicketsPage() {
   };
 
   return (
-    <div className="space-y-10">
-      {/* Hero header */}
-      <div className="jt-reveal jt-delay-1">
-        <div className="flex items-start justify-between gap-4 md:flex-row">
-          <div className="flex-1">
-            <div className="flex items-center gap-2 mb-3">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-jt-teal/10 text-jt-teal text-[10px] font-bold tracking-wider uppercase">
-                Service Desk
-              </span>
-            </div>
-            <h1 className="text-[34px] font-semibold text-jt-text-strong tracking-tight leading-none mb-2 text-balance">
-              Service Tickets
-            </h1>
-            <p className="text-jt-muted leading-relaxed max-w-2xl">
-              Manage all service tickets and support requests across your workspace.
-            </p>
-          </div>
-          <button
-            onClick={() => (window.location.href = '/service-desk/tickets/new')}
-            className="primary-button px-5"
-          >
-            <Plus size={14} /> New Ticket
-          </button>
+    <div className="space-y-6">
+      {/* Toolbar header — compact, Liquid Glass functional layer */}
+      <header className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl border border-jt-border/50 bg-jt-surface/80 backdrop-blur-md shadow-sm">
+        <div className="flex items-center gap-3">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-jt-teal/10 text-jt-teal text-[10px] font-semibold tracking-wider uppercase">
+            Service Desk
+          </span>
+          <h1 className="text-lg font-semibold text-jt-text-strong tracking-tight">
+            Service Tickets
+          </h1>
         </div>
-      </div>
+        <button
+          onClick={() => (window.location.href = '/service-desk/tickets/new')}
+          className="primary-button px-4 py-2.5 text-sm font-medium min-h-[28px] min-w-[28px]"
+        >
+          <Plus size={14} /> New Ticket
+        </button>
+      </header>
 
       {/* Filter Toolbar */}
       <motion.section
@@ -261,8 +314,10 @@ export default function ServiceDeskTicketsPage() {
           animate={{ opacity: 1 }}
           className="border border-jt-border bg-jt-surface rounded-[var(--jt-radius-lg)] shadow-sm"
         >
-          <div className="p-8 flex items-center justify-center">
-            <p className="text-sm text-jt-muted">Loading tickets...</p>
+          <div className="p-8 flex items-center justify-center gap-3">
+            <div className="h-5 w-24 rounded-full bg-jt-border/50 animate-pulse" />
+            <div className="h-5 w-48 rounded-full bg-jt-border/50 animate-pulse" />
+            <p className="text-sm text-jt-muted">Loading tickets…</p>
           </div>
         </motion.section>
       ) : filteredTickets.length === 0 ? (
@@ -295,25 +350,28 @@ export default function ServiceDeskTicketsPage() {
             <table className="w-full text-left">
               <thead>
                 <tr className="border-b border-jt-border/50 bg-jt-surface/50 sticky top-0 z-10">
-                  <th className="px-4 py-3 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
+                  <th
+                    className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider cursor-pointer select-none hover:bg-jt-surface/30 transition-colors"
+                    onClick={() => {}}
+                  >
                     Ticket
                   </th>
-                  <th className="px-4 py-3 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
+                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
                     Customer
                   </th>
-                  <th className="px-4 py-3 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
+                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
                     Status
                   </th>
-                  <th className="px-4 py-3 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
+                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
                     Priority
                   </th>
-                  <th className="px-4 py-3 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
+                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
                     Assignee
                   </th>
-                  <th className="px-4 py-3 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
+                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
                     Created
                   </th>
-                  <th className="px-4 py-3 text-[10px] font-semibold text-jt-muted uppercase tracking-wider text-right">
+                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider text-right">
                     Actions
                   </th>
                 </tr>
@@ -326,31 +384,36 @@ export default function ServiceDeskTicketsPage() {
                     animate={mounted ? 'visible' : 'hidden'}
                     variants={rowVariants}
                     transition={{ delay: 100 + i * 25 }}
-                    className="hover:bg-jt-surface/50 transition-colors group border-b border-jt-border/50 last:border-0"
+                    className={`hover:bg-jt-surface/50 transition-colors group border-b border-jt-border/50 last:border-0 ${i % 2 === 1 ? 'bg-jt-surface/30' : ''}`}
                   >
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3.5">
                       <button
                         onClick={() => openTicketDetails(ticket)}
-                        className="text-sm font-medium text-jt-primary underline underline-offset-4 hover:text-jt-teal-dark"
+                        className="text-sm font-medium text-jt-primary underline underline-offset-4 hover:text-jt-teal-dark focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
+                        aria-label={`View ticket: ${ticket.title}`}
                       >
                         {ticket.title}
                       </button>
                     </td>
-                    <td className="px-4 py-3 text-sm text-jt-text truncate max-w-[120px]">
+                    <td className="px-4 py-3.5 text-sm text-jt-text truncate max-w-[120px]">
                       {ticket.customerId}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3.5">
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border inline-block ${statusColor(ticket.status)}`}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border min-h-[20px] min-w-[20px] ${statusColor(ticket.status)}`}
+                        aria-label={`Status: ${statusLabel(ticket.status)}`}
                       >
-                        {ticket.status.replace('_', ' ')}
+                        <span className={`w-1.5 h-1.5 rounded-full bg-current ${ticket.status === 'resolved' || ticket.status === 'closed' ? 'opacity-100' : 'opacity-60'}`} />
+                        {statusLabel(ticket.status)}
                       </span>
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3.5">
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border inline-block ${priorityColor(ticket.priority)}`}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border min-h-[20px] min-w-[20px] ${priorityColor(ticket.priority)}`}
+                        aria-label={`Priority: ${ticket.priority}`}
                       >
-                        {ticket.priority}
+                        <span className={`w-1.5 h-1.5 rounded-full bg-current ${ticket.priority === 'critical' || ticket.priority === 'urgent' ? 'opacity-100' : 'opacity-60'}`} />
+                        {ticket.priority.charAt(0).toUpperCase() + ticket.priority.slice(1)}
                       </span>
                     </td>
                     <td className="px-4 py-3">
@@ -364,11 +427,12 @@ export default function ServiceDeskTicketsPage() {
                     <td className="px-4 py-3 text-sm text-jt-muted">
                       {new Date(ticket.createdAt).toLocaleDateString()}
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3.5 text-right">
                       <div className="flex items-center justify-end gap-1">
                         <button
                           onClick={() => openTicketDetails(ticket)}
-                          className="row-action text-jt-primary hover:bg-jt-surface/50"
+                          className="row-action text-jt-primary hover:bg-jt-surface/50 focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
+                          aria-label="View ticket details"
                           title="View"
                         >
                           <MoreHorizontal size={16} />
@@ -376,8 +440,9 @@ export default function ServiceDeskTicketsPage() {
                         {ticket.status !== 'resolved' && ticket.status !== 'closed' && (
                           <button
                             onClick={() => handleAction(ticket.id, 'resolve')}
-                            className="row-action text-green-600 hover:bg-green-50 disabled:opacity-50"
+                            className="row-action text-green-600 hover:bg-green-50 focus-visible:ring-2 focus-visible:ring-green-500 focus-visible:ring-offset-2 disabled:opacity-50"
                             disabled={submitting}
+                            aria-label="Resolve ticket"
                             title="Resolve"
                           >
                             <ChevronDown size={16} />
@@ -386,8 +451,9 @@ export default function ServiceDeskTicketsPage() {
                         {ticket.status !== 'closed' && (
                           <button
                             onClick={() => handleAction(ticket.id, 'close')}
-                            className="row-action text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                            className="row-action text-rose-600 hover:bg-rose-50 focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 disabled:opacity-50"
                             disabled={submitting}
+                            aria-label="Close ticket"
                             title="Close"
                           >
                             <X size={16} />
@@ -431,7 +497,8 @@ export default function ServiceDeskTicketsPage() {
               </h2>
               <button
                 onClick={() => setOpenTicket(null)}
-                className="text-jt-muted hover:text-jt-text transition-colors"
+                className="text-jt-muted hover:text-jt-text transition-colors focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
+                aria-label="Close ticket details"
               >
                 ✕
               </button>
@@ -587,6 +654,49 @@ export default function ServiceDeskTicketsPage() {
                     {submitting ? 'Posting...' : 'Post Comment'}
                   </button>
                 </div>
+              </div>
+            </div>
+          </div>
+        </motion.div>
+      )}
+
+      {/* Confirmation dialog for destructive actions */}
+      {confirmAction && (
+        <motion.div
+          initial={{ opacity: 0, scale: 0.95 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: 0.95 }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+        >
+          <div
+            className="bg-jt-surface rounded-[var(--jt-radius-lg)] shadow-2xl max-w-md w-full border border-jt-border/50"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-dialog-title"
+          >
+            <div className="p-6">
+              <h3 id="confirm-dialog-title" className="text-lg font-semibold text-jt-text-strong">
+                Confirm {confirmAction.action === 'close' ? 'Close' : 'Resolve'} Ticket
+              </h3>
+              <p className="mt-2 text-sm text-jt-muted">
+                {confirmAction.action === 'close'
+                  ? 'Closing this ticket cannot be undone. Are you sure?'
+                  : 'Resolving this ticket will mark it as complete. Are you sure?'}
+              </p>
+              <div className="mt-6 flex justify-end gap-3">
+                <button
+                  onClick={() => setConfirmAction(null)}
+                  className="px-4 py-2.5 text-sm font-medium text-jt-muted hover:bg-jt-surface/50 rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleConfirmAction}
+                  disabled={submitting}
+                  className="px-4 py-2.5 text-sm font-medium text-white bg-jt-teal hover:bg-jt-teal-dark rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2 disabled:opacity-50"
+                >
+                  {submitting ? 'Processing…' : confirmAction.action === 'close' ? 'Close Ticket' : 'Resolve Ticket'}
+                </button>
               </div>
             </div>
           </div>
