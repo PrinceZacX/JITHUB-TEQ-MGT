@@ -100,15 +100,20 @@ export default function ClientPortalTicketsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-jt-text">Service Requests</h1>
+      <header className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-center">
+        <div className="flex-1">
+          <h1 className="text-2xl md:text-[34px] font-bold text-jt-text">
+            Service Requests
+          </h1>
           <p className="text-jt-muted text-sm">Track and manage your support requests</p>
         </div>
-        <button className="primary-button" onClick={() => setShowNewTicket(true)}>
+        <button
+          className="primary-button px-4 py-2.5 text-sm font-medium min-h-[44px] min-w-[44px]"
+          onClick={() => setShowNewTicket(true)}
+        >
           <Plus size={14} /> New Request
         </button>
-      </div>
+      </header>
 
       {showNewTicket && (
         <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
@@ -238,7 +243,55 @@ export default function ClientPortalTicketsPage() {
         </section>
       ) : (
         <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
+          {/* Mobile: Card-based list */}
+          <div className="md:hidden space-y-3 p-4">
+            {filteredTickets.map((ticket) => (
+              <div
+                key={ticket.id}
+                className="flex flex-col gap-3 p-4 rounded-xl border border-jt-border bg-jt-surface/50 hover:bg-jt-surface transition-colors group active:scale-[0.98] transition-transform"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <button
+                    onClick={() => openTicketDetails(ticket)}
+                    className="text-sm font-medium text-jt-primary underline underline-offset-4 hover:text-jt-teal-dark focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
+                    aria-label={`View request: ${ticket.title}`}
+                  >
+                    {ticket.title}
+                  </button>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold border min-h-[20px] min-w-[20px] ${
+                      ticket.status === 'open'
+                        ? 'bg-blue-100 text-blue-700 border-blue-200'
+                        : ticket.status === 'in_progress'
+                          ? 'bg-amber-100 text-amber-700 border-amber-200'
+                          : ticket.status === 'resolved'
+                            ? 'bg-green-100 text-green-700 border-green-200'
+                            : ticket.status === 'closed'
+                              ? 'bg-slate-100 text-slate-700 border-slate-200'
+                              : ticket.status === 'cancelled'
+                                ? 'bg-rose-100 text-rose-700 border-rose-200'
+                                : 'bg-indigo-100 text-indigo-700 border-indigo-200'
+                    }`}
+                  >
+                    {ticket.status.replace('_', ' ')}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs text-jt-muted">
+                  <span>
+                    <span className="font-medium text-jt-text">Priority:</span>{' '}
+                    {ticket.priority.charAt(0).toUpperCase() + ticket.priority.slice(1)}
+                  </span>
+                  <span>
+                    <span className="font-medium text-jt-text">Created:</span>{' '}
+                    {new Date(ticket.createdAt).toLocaleDateString()}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop: Table */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left">
               <thead>
                 <tr className="border-b border-jt-border/50 bg-jt-surface/50 sticky top-0 z-10">
