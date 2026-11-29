@@ -162,17 +162,17 @@ export default function ServiceDeskDashboardPage() {
   };
 
   return (
-    <div className="space-y-12">
+    <div className="space-y-6 md:space-y-12">
       {/* Hero header */}
       <div className="jt-reveal jt-delay-1">
-        <div className="flex items-start justify-between gap-4 md:flex-row">
+        <div className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-center">
           <div className="flex-1">
             <div className="flex items-center gap-2 mb-3">
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-jt-teal/10 text-jt-teal text-[10px] font-bold tracking-wider uppercase">
                 Service Desk
               </span>
             </div>
-            <h1 className="text-[34px] font-semibold text-jt-text-strong tracking-tight leading-none mb-2 text-balance">
+            <h1 className="text-2xl md:text-[34px] font-semibold text-jt-text-strong tracking-tight leading-none mb-2 text-balance">
               Service Desk Dashboard
             </h1>
             <p className="text-jt-muted leading-relaxed max-w-2xl">
@@ -180,10 +180,10 @@ export default function ServiceDeskDashboardPage() {
               across your workspace.
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 w-full md:w-auto justify-end md:justify-start">
             <Link
               href="/portal"
-              className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium text-jt-primary underline underline-offset-4 hover:bg-jt-surface-soft rounded-lg transition-colors"
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-jt-primary hover:bg-jt-surface-soft rounded-lg transition-colors active:scale-[0.98] min-h-[44px] min-w-[44px]"
             >
               <span>Client Portal</span>
               <span className="text-[10px]">→</span>
