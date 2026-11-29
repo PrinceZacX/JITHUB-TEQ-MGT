@@ -207,8 +207,8 @@ export default function ServiceDeskTicketsPage() {
   return (
     <div className="space-y-6">
       {/* Toolbar header — compact, Liquid Glass functional layer */}
-      <header className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl border border-jt-border/50 bg-jt-surface/80 backdrop-blur-md shadow-sm">
-        <div className="flex items-center gap-3">
+      <header className="flex flex-col items-start justify-between gap-4 px-4 py-3 md:flex-row md:items-center rounded-xl border border-jt-border/50 bg-jt-surface/80 backdrop-blur-md shadow-sm">
+        <div className="flex items-center gap-3 w-full md:w-auto">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-jt-teal/10 text-jt-teal text-[10px] font-semibold tracking-wider uppercase">
             Service Desk
           </span>
@@ -218,7 +218,7 @@ export default function ServiceDeskTicketsPage() {
         </div>
         <button
           onClick={() => (window.location.href = '/service-desk/tickets/new')}
-          className="primary-button px-4 py-2.5 text-sm font-medium min-h-[28px] min-w-[28px]"
+          className="primary-button px-4 py-2.5 text-sm font-medium min-h-[44px] min-w-[44px] w-full md:w-auto"
         >
           <Plus size={14} /> New Ticket
         </button>
@@ -304,7 +304,77 @@ export default function ServiceDeskTicketsPage() {
         </section>
       ) : (
         <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
+          {/* Mobile: Card-based list */}
+          <div className="md:hidden space-y-3 p-4">
+            {filteredTickets.map((ticket) => (
+              <div
+                key={ticket.id}
+                className="flex flex-col gap-3 p-4 rounded-xl border border-jt-border bg-jt-surface/50 hover:bg-jt-surface transition-colors group active:scale-[0.98] transition-transform"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <button
+                    onClick={() => openTicketDetails(ticket)}
+                    className="text-sm font-medium text-jt-primary underline underline-offset-4 hover:text-jt-teal-dark focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
+                    aria-label={`View ticket: ${ticket.title}`}
+                  >
+                    {ticket.title}
+                  </button>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold border min-h-[20px] min-w-[20px] ${statusColor(ticket.status)}`}
+                    aria-label={`Status: ${statusLabel(ticket.status)}`}
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full bg-current ${ticket.status === 'resolved' || ticket.status === 'closed' ? 'opacity-100' : 'opacity-60'}`} />
+                    {statusLabel(ticket.status)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs text-jt-muted">
+                  <span>
+                    <span className="font-medium text-jt-text">Customer:</span> {ticket.customerId}
+                  </span>
+                  <span>
+                    <span className="font-medium text-jt-text">Priority:</span>{' '}
+                    {ticket.priority.charAt(0).toUpperCase() + ticket.priority.slice(1)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs text-jt-muted">
+                  <span>
+                    <span className="font-medium text-jt-text">Assignee:</span>{' '}
+                    {ticket.assigneeUserId
+                      ? members.find((m) => m.userId === ticket.assigneeUserId)?.name ||
+                        ticket.assigneeUserId
+                      : '—'}
+                  </span>
+                  <span>
+                    <span className="font-medium text-jt-text">Created:</span>{' '}
+                    {new Date(ticket.createdAt).toLocaleDateString()}
+                  </span>
+                </div>
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-jt-border/50">
+                  {ticket.status !== 'resolved' && ticket.status !== 'closed' && (
+                    <button
+                      onClick={() => handleAction(ticket.id, 'resolve')}
+                      className="text-xs font-medium text-green-600 hover:bg-green-50 active:bg-green-100 px-3 py-1.5 rounded-lg transition-all"
+                      aria-label="Resolve ticket"
+                    >
+                      Resolve
+                    </button>
+                  )}
+                  {ticket.status !== 'closed' && (
+                    <button
+                      onClick={() => handleAction(ticket.id, 'close')}
+                      className="text-xs font-medium text-rose-600 hover:bg-rose-50 active:bg-rose-100 px-3 py-1.5 rounded-lg transition-all"
+                      aria-label="Close ticket"
+                    >
+                      Close
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop: Table */}
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left">
               <thead>
                 <tr className="border-b border-jt-border/50 bg-jt-surface/50 sticky top-0 z-10">
