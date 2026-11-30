@@ -756,14 +756,20 @@ export function Dashboard({ user, data }: { user: { name: string; email: string 
                   <a
                     href="#"
                     className="profile-dropdown-item"
-                    onClick={closeProfileDropdown}
+                    onClick={() => {
+                      setIsProfileDropdownOpen(false);
+                      router.push('/profile');
+                    }}
                   >
                     <Users size={14} className="profile-dropdown-svg" /> Profile
                   </a>
                   <a
                     href="#"
                     className="profile-dropdown-item"
-                    onClick={closeProfileDropdown}
+                    onClick={() => {
+                      setIsProfileDropdownOpen(false);
+                      router.push('/settings');
+                    }}
                   >
                     <Settings2 size={14} className="profile-dropdown-svg" /> Settings
                   </a>
