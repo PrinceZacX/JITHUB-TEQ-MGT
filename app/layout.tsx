@@ -1,11 +1,11 @@
-import { Analytics } from '@vercel/analytics/next';
 import type { Metadata, Viewport } from 'next';
+import { ThemeProvider } from '@/components/theme/ThemeProvider';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'JITHUB-TEQ | Receipting & Invoicing',
+  title: 'JITHUB TEQ | Intelligent Business Management',
   description:
-    'A secure workspace for invoices, receipts, customer accounts and business reporting.',
+    'Enterprise multi-tenant ERP workspace for finance, sales, procurement, inventory, service desk, and business intelligence.',
   generator: 'JITHUB-TEQ',
   icons: {
     icon: [
@@ -31,9 +31,23 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
-  colorScheme: 'light',
-  themeColor: '#10243A',
+  colorScheme: 'light dark',
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#0F4C3A' },
+    { media: '(prefers-color-scheme: dark)', color: '#081C15' },
+  ],
 };
+
+const themeScript = `
+(function(){
+  try {
+    var m = localStorage.getItem('jithub-theme') || 'system';
+    var d = m === 'dark' || (m === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    if (d) { document.documentElement.classList.add('dark'); document.documentElement.style.colorScheme = 'dark'; }
+    else { document.documentElement.classList.remove('dark'); document.documentElement.style.colorScheme = 'light'; }
+  } catch(e) {}
+})();
+`;
 
 export default function RootLayout({
   children,
@@ -41,10 +55,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body className="antialiased">
-        {children}
-        {process.env.NODE_ENV === 'production' && <Analytics />}
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
+      <body className="min-h-screen bg-background text-foreground antialiased">
+        <ThemeProvider>{children}</ThemeProvider>
       </body>
     </html>
   );

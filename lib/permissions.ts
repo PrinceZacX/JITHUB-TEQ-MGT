@@ -21,6 +21,16 @@ export type BusinessPermission =
   | 'invoice.update'
   | 'invoice.credit'
   | 'invoice.remind'
+  | 'quotation.read'
+  | 'quotation.create'
+  | 'quotation.send'
+  | 'quotation.accept'
+  | 'sales_order.read'
+  | 'sales_order.create'
+  | 'sales_order.confirm'
+  | 'sales_order.fulfill'
+  | 'sales_order.cancel'
+  | 'purchase_order.read'
   | 'purchase_order.create'
   | 'purchase_order.approve'
   | 'goods_receipt.receive'
@@ -67,6 +77,16 @@ const rolePermissions: RolePermissions = {
     'invoice.update',
     'invoice.credit',
     'invoice.remind',
+    'quotation.read',
+    'quotation.create',
+    'quotation.send',
+    'quotation.accept',
+    'sales_order.read',
+    'sales_order.create',
+    'sales_order.confirm',
+    'sales_order.fulfill',
+    'sales_order.cancel',
+    'purchase_order.read',
     'purchase_order.create',
     'purchase_order.approve',
     'goods_receipt.receive',
@@ -100,6 +120,16 @@ const rolePermissions: RolePermissions = {
     'invoice.update',
     'invoice.credit',
     'invoice.remind',
+    'quotation.read',
+    'quotation.create',
+    'quotation.send',
+    'quotation.accept',
+    'sales_order.read',
+    'sales_order.create',
+    'sales_order.confirm',
+    'sales_order.fulfill',
+    'sales_order.cancel',
+    'purchase_order.read',
     'purchase_order.create',
     'purchase_order.approve',
     'goods_receipt.receive',
@@ -130,6 +160,15 @@ const rolePermissions: RolePermissions = {
     'invoice.update',
     'invoice.credit',
     'invoice.remind',
+    'quotation.read',
+    'quotation.create',
+    'quotation.send',
+    'quotation.accept',
+    'sales_order.read',
+    'sales_order.create',
+    'sales_order.confirm',
+    'sales_order.fulfill',
+    'purchase_order.read',
     'purchase_order.create',
     'purchase_order.approve',
     'goods_receipt.receive',
@@ -159,6 +198,9 @@ const rolePermissions: RolePermissions = {
     'invoice.update',
     'invoice.credit',
     'invoice.remind',
+    'quotation.read',
+    'sales_order.read',
+    'purchase_order.read',
     'payment.record',
     'refund.create',
     'expense.record',
@@ -177,6 +219,14 @@ const rolePermissions: RolePermissions = {
     'invoice.issue',
     'invoice.update',
     'invoice.remind',
+    'quotation.read',
+    'quotation.create',
+    'quotation.send',
+    'quotation.accept',
+    'sales_order.read',
+    'sales_order.create',
+    'sales_order.confirm',
+    'sales_order.fulfill',
     'payment.record',
     'expense.record',
     'reports.read',

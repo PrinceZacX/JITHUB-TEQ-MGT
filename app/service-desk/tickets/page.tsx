@@ -1,129 +1,170 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { Plus, Search, Filter, ChevronDown, MoreHorizontal, X, ArrowLeft, FileText as FileTextIcon } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
-  listServiceTickets,
-  updateServiceTicket,
-  assignServiceTicket,
-  resolveServiceTicket,
-  closeServiceTicket,
+  CheckCircle2,
+  Clock,
+  MessageSquare,
+  Plus,
+  Send,
+  Ticket,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import { getShellContext } from '@/app/actions/finance';
+import {
   addServiceTicketComment,
-  listServiceTicketComments,
+  assignServiceTicket,
+  closeServiceTicket,
+  listCustomers,
   listServiceDeskMembers,
+  listServiceTickets,
+  resolveServiceTicket,
 } from '@/app/actions/service-desk';
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/Card';
+import { PageHeader, type ErpShellContext } from '@/components/erp/ErpShell';
+import { StandaloneShell } from '@/components/erp/StandaloneShell';
+import { MetricCard } from '@/components/erp/MetricCard';
+import { StatusBadge } from '@/components/erp/StatusBadge';
+import { DataTable, type DataColumn } from '@/components/erp/DataTable';
+import { ConfirmDialog } from '@/components/erp/ConfirmDialog';
+
+type TicketRow = {
+  id: string;
+  customerId: string;
+  title: string;
+  description: string | null;
+  status: string;
+  priority: string;
+  assigneeUserId: string | null;
+  createdAt: string | Date;
+  updatedAt: string | Date;
+};
 
 export default function ServiceDeskTicketsPage() {
-  const [tickets, setTickets] = useState<any[]>([]);
+  const [shell, setShell] = useState<ErpShellContext | null>(null);
+  const [tickets, setTickets] = useState<TicketRow[]>([]);
+  const [members, setMembers] = useState<Array<{ userId: string | null; userName: string | null; role: string; status: string }>>([]);
+  const [customers, setCustomers] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(true);
-  const [members, setMembers] = useState<any[]>([]);
-  const [filters, setFilters] = useState({
-    status: '',
-    priority: '',
-    assignee: '',
-    search: '',
-  });
+  const [error, setError] = useState<string | null>(null);
+
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [priorityFilter, setPriorityFilter] = useState('all');
+  const [assigneeFilter, setAssigneeFilter] = useState('all');
+
   const [openTicket, setOpenTicket] = useState<any | null>(null);
   const [commentText, setCommentText] = useState('');
   const [commentInternal, setCommentInternal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [mounted, setMounted] = useState(false);
+  const [toast, setToast] = useState('');
+
   const [confirmAction, setConfirmAction] = useState<{
     ticketId: string;
     action: 'resolve' | 'close';
   } | null>(null);
 
-  useEffect(() => {
-    setMounted(true);
+  const openTicketDetails = useCallback(async (ticketId: string) => {
+    try {
+      const response = await fetch(`/api/service-desk/tickets/${ticketId}`);
+      if (!response.ok) throw new Error('Unable to load ticket thread.');
+      const data = await response.json();
+      setOpenTicket(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load ticket details.');
+    }
   }, []);
 
-  // Keyboard navigation: Esc closes ticket modal
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape' && openTicket) {
-        setOpenTicket(null);
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [openTicket]);
-
-  async function loadData() {
+  const loadData = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      const [ticketsData, membersData] = await Promise.all([
-        listServiceTickets({ limit: 100 }),
+      const [ctx, ticketsData, membersData, customersData] = await Promise.all([
+        getShellContext(),
+        listServiceTickets({ limit: 150 }),
         listServiceDeskMembers(),
+        listCustomers().catch(() => []),
       ]);
-      setTickets(ticketsData);
+      setShell(ctx);
+      setTickets(ticketsData as TicketRow[]);
       setMembers(membersData.filter((m) => m.status === 'active'));
+      setCustomers(customersData as Array<{ id: string; name: string }>);
     } catch (err) {
-      console.error('Failed to load tickets:', err);
+      setError(err instanceof Error ? err.message : 'Failed to load service tickets.');
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
 
-  const filteredTickets = tickets.filter((t) => {
-    if (filters.status && t.status !== filters.status) return false;
-    if (filters.priority && t.priority !== filters.priority) return false;
-    if (filters.assignee && t.assigneeUserId !== filters.assignee) return false;
-    if (filters.search) {
-      const search = filters.search.toLowerCase();
-      if (!t.title.toLowerCase().includes(search) && !t.customerId.toLowerCase().includes(search))
-        return false;
-    }
-    return true;
-  });
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const statusParam = params.get('status');
+    const ticketParam = params.get('ticket');
+    if (statusParam) setStatusFilter(statusParam);
+    if (ticketParam) openTicketDetails(ticketParam);
+  }, [openTicketDetails]);
 
-  async function handleAction(ticketId: string, action: 'resolve' | 'close') {
-    // Destructive actions require confirmation
-    if (action === 'close') {
-      setConfirmAction({ ticketId, action });
-      return;
-    }
-    try {
-      setSubmitting(true);
-      if (action === 'resolve') await resolveServiceTicket(ticketId);
-      await loadData();
-      if (openTicket?.id === ticketId) setOpenTicket(null);
-    } catch (err: any) {
-      alert(err.message || 'Failed to update ticket');
-    } finally {
-      setSubmitting(false);
-    }
-  }
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(''), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
-  async function handleConfirmAction() {
+  const customerMap = useMemo(() => new Map(customers.map((c) => [c.id, c.name])), [customers]);
+  const memberMap = useMemo(
+    () => new Map(members.filter((m) => m.userId).map((m) => [m.userId!, m.userName || 'Staff'])),
+    [members],
+  );
+
+  const filteredTickets = useMemo(() => {
+    return tickets.filter((t) => {
+      if (statusFilter !== 'all' && t.status !== statusFilter) return false;
+      if (priorityFilter !== 'all' && t.priority !== priorityFilter) return false;
+      if (assigneeFilter !== 'all' && t.assigneeUserId !== assigneeFilter) return false;
+      return true;
+    });
+  }, [tickets, statusFilter, priorityFilter, assigneeFilter]);
+
+  async function handleConfirmTicketAction() {
     if (!confirmAction) return;
-    const { ticketId, action } = confirmAction;
+    setSubmitting(true);
     try {
-      setSubmitting(true);
-      if (action === 'close') await closeServiceTicket(ticketId);
+      if (confirmAction.action === 'resolve') {
+        await resolveServiceTicket(confirmAction.ticketId);
+        setToast('Ticket marked as resolved.');
+      } else {
+        await closeServiceTicket(confirmAction.ticketId);
+        setToast('Ticket closed.');
+      }
+      setConfirmAction(null);
+      if (openTicket?.ticket?.id === confirmAction.ticketId) {
+        setOpenTicket(null);
+      }
       await loadData();
-      if (openTicket?.id === ticketId) setOpenTicket(null);
-    } catch (err: any) {
-      alert(err.message || 'Failed to update ticket');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update ticket.');
     } finally {
       setSubmitting(false);
-      setConfirmAction(null);
     }
   }
 
   async function handleAssign(ticketId: string, assigneeUserId: string) {
+    if (!assigneeUserId) return;
+    setSubmitting(true);
     try {
-      setSubmitting(true);
       await assignServiceTicket(ticketId, assigneeUserId);
+      setToast('Ticket assigned.');
       await loadData();
-      if (openTicket?.id === ticketId) setOpenTicket(null);
-    } catch (err: any) {
-      alert(err.message || 'Failed to assign ticket');
+      if (openTicket?.ticket?.id === ticketId) {
+        await openTicketDetails(ticketId);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to assign ticket.');
     } finally {
       setSubmitting(false);
     }
@@ -131,8 +172,8 @@ export default function ServiceDeskTicketsPage() {
 
   async function handleAddComment(ticketId: string) {
     if (!commentText.trim()) return;
+    setSubmitting(true);
     try {
-      setSubmitting(true);
       await addServiceTicketComment({
         ticketId,
         body: commentText,
@@ -140,638 +181,449 @@ export default function ServiceDeskTicketsPage() {
       });
       setCommentText('');
       setCommentInternal(false);
-      if (openTicket?.id === ticketId) {
-        const ticket = await getTicketDetails(ticketId);
-        setOpenTicket(ticket);
-      }
-    } catch (err: any) {
-      alert(err.message || 'Failed to add comment');
+      await openTicketDetails(ticketId);
+      setToast(commentInternal ? 'Internal note added.' : 'Reply posted.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add comment.');
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function getTicketDetails(ticketId: string) {
-    try {
-      const response = await fetch(`/api/service-desk/tickets/${ticketId}`);
-      return response.json();
-    } catch {
-      return null;
-    }
-  }
+  const openCount = tickets.filter((t) => t.status === 'open').length;
+  const activeCount = tickets.filter((t) => ['open', 'in_progress', 'on_hold'].includes(t.status)).length;
+  const resolvedCount = tickets.filter((t) => ['resolved', 'closed'].includes(t.status)).length;
 
-  async function openTicketDetails(ticket: any) {
-    try {
-      const response = await fetch(`/api/service-desk/tickets/${ticket.id}`);
-      const data = await response.json();
-      setOpenTicket(data);
-    } catch (err) {
-      console.error('Failed to load ticket details:', err);
-    }
-  }
-
-  const statusOptions = ['open', 'in_progress', 'on_hold', 'resolved', 'closed', 'cancelled'];
-  const priorityOptions = ['low', 'normal', 'high', 'critical', 'urgent'];
-
-  const rowVariants = {
-    hidden: { opacity: 0, y: 10 },
-    visible: { opacity: 1, y: 0 },
-  };
-
-  const statusColor = (status: string) => {
-    switch (status) {
-      case 'open': return 'bg-blue-100 text-blue-700 border-blue-200';
-      case 'in_progress': return 'bg-amber-100 text-amber-700 border-amber-200';
-      case 'resolved': return 'bg-green-100 text-green-700 border-green-200';
-      case 'closed': return 'bg-slate-100 text-slate-700 border-slate-200';
-      case 'cancelled': return 'bg-rose-100 text-rose-700 border-rose-200';
-      default: return 'bg-indigo-100 text-indigo-700 border-indigo-200';
-    }
-  };
-
-  // Non-color status indicators for accessibility (color alone is insufficient)
-  const statusIcon = (status: string) => {
-    switch (status) {
-      case 'open': return 'circle';
-      case 'in_progress': return 'loader';
-      case 'on_hold': return 'pause';
-      case 'resolved': return 'check';
-      case 'closed': return 'x';
-      case 'cancelled': return 'ban';
-      default: return 'help-circle';
-    }
-  };
-
-  const statusLabel = (status: string) => {
-    switch (status) {
-      case 'open': return 'Open';
-      case 'in_progress': return 'In Progress';
-      case 'on_hold': return 'On Hold';
-      case 'resolved': return 'Resolved';
-      case 'closed': return 'Closed';
-      case 'cancelled': return 'Cancelled';
-      default: return status;
-    }
-  };
-
-  const priorityColor = (priority: string) => {
-    if (['critical', 'urgent'].includes(priority)) return 'bg-rose-100 text-rose-700 border-rose-200';
-    if (priority === 'high') return 'bg-amber-100 text-amber-700 border-amber-200';
-    if (priority === 'normal') return 'bg-blue-100 text-blue-700 border-blue-200';
-    return 'bg-indigo-100 text-indigo-700 border-indigo-200';
-  };
+  const columns: DataColumn<TicketRow>[] = [
+    {
+      id: 'title',
+      header: 'Ticket',
+      sortable: true,
+      sortValue: (t) => t.title,
+      csvValue: (t) => t.title,
+      cell: (t) => (
+        <button
+          type="button"
+          onClick={() => openTicketDetails(t.id)}
+          className="text-left font-medium text-foreground hover:text-[var(--jt-teal-dark)] hover:underline dark:hover:text-[var(--jt-teal)]"
+        >
+          {t.title}
+        </button>
+      ),
+    },
+    {
+      id: 'customer',
+      header: 'Customer',
+      sortable: true,
+      sortValue: (t) => customerMap.get(t.customerId) ?? t.customerId,
+      csvValue: (t) => customerMap.get(t.customerId) ?? t.customerId,
+      cell: (t) => (
+        <span className="text-xs text-foreground">
+          {customerMap.get(t.customerId) ?? `${t.customerId.slice(0, 8)}...`}
+        </span>
+      ),
+    },
+    {
+      id: 'priority',
+      header: 'Priority',
+      sortable: true,
+      sortValue: (t) => t.priority,
+      csvValue: (t) => t.priority,
+      cell: (t) => {
+        const tone =
+          t.priority === 'critical' || t.priority === 'urgent'
+            ? 'danger'
+            : t.priority === 'high'
+              ? 'warning'
+              : t.priority === 'normal'
+                ? 'info'
+                : 'neutral';
+        return <StatusBadge status={t.priority} tone={tone} />;
+      },
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      sortable: true,
+      sortValue: (t) => t.status,
+      csvValue: (t) => t.status,
+      cell: (t) => <StatusBadge status={t.status} />,
+    },
+    {
+      id: 'assignee',
+      header: 'Assignee',
+      sortable: true,
+      sortValue: (t) => (t.assigneeUserId ? memberMap.get(t.assigneeUserId) ?? '' : ''),
+      csvValue: (t) => (t.assigneeUserId ? memberMap.get(t.assigneeUserId) ?? t.assigneeUserId : 'Unassigned'),
+      cell: (t) => (
+        <span className="text-xs text-muted-foreground">
+          {t.assigneeUserId ? memberMap.get(t.assigneeUserId) ?? 'Staff' : 'Unassigned'}
+        </span>
+      ),
+    },
+    {
+      id: 'createdAt',
+      header: 'Created',
+      sortable: true,
+      sortValue: (t) => String(t.createdAt),
+      csvValue: (t) => new Date(t.createdAt).toISOString().slice(0, 10),
+      cell: (t) => (
+        <span className="tabular-nums text-xs text-muted-foreground">
+          {new Date(t.createdAt).toLocaleDateString()}
+        </span>
+      ),
+    },
+    {
+      id: 'actions',
+      header: 'Actions',
+      align: 'right',
+      hideable: false,
+      cell: (t) => (
+        <div className="flex items-center justify-end gap-1.5">
+          <button type="button" className="row-action" onClick={() => openTicketDetails(t.id)}>
+            Inspect
+          </button>
+          {t.status !== 'resolved' && t.status !== 'closed' && (
+            <button
+              type="button"
+              className="row-action"
+              onClick={() => setConfirmAction({ ticketId: t.id, action: 'resolve' })}
+            >
+              Resolve
+            </button>
+          )}
+          {t.status !== 'closed' && (
+            <button
+              type="button"
+              className="row-action danger"
+              onClick={() => setConfirmAction({ ticketId: t.id, action: 'close' })}
+            >
+              Close
+            </button>
+          )}
+        </div>
+      ),
+    },
+  ];
 
   return (
-    <div className="space-y-6">
-      {/* Toolbar header — compact, Liquid Glass functional layer */}
-      <header className="flex flex-col items-start justify-between gap-3 px-4 py-3 md:flex-row md:items-center rounded-xl border border-jt-border/50 bg-jt-surface/80 backdrop-blur-md shadow-sm">
-        <div className="flex items-center gap-3 w-full md:w-auto">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-jt-teal/10 text-jt-teal text-[10px] font-semibold tracking-wider uppercase">
-            Service Desk
-          </span>
-          <h1 className="text-lg font-semibold text-jt-text-strong tracking-tight">
-            Service Tickets
-          </h1>
+    <StandaloneShell
+      context={shell}
+      activeKey="service-desk-tickets"
+      breadcrumbs={[{ label: 'Service Desk', href: '/service-desk' }, { label: 'Tickets Queue' }]}
+      loading={loading}
+      error={error}
+      onRetry={loadData}
+    >
+      <PageHeader
+        eyebrow="Support Operations"
+        title="Service Tickets Queue"
+        description="Triage customer support cases, assign owners, track SLA commitments, and resolve incidents."
+        actions={
+          <Link href="/service-desk/tickets/new" className="primary-button">
+            <Plus className="h-4 w-4" />
+            New Ticket
+          </Link>
+        }
+      />
+
+      {toast && (
+        <div className="toast-message mb-4 flex items-center justify-between gap-2" role="status">
+          <span>{toast}</span>
+          <button type="button" className="text-xs underline" onClick={() => setToast('')}>
+            Dismiss
+          </button>
         </div>
-        <button
-          onClick={() => (window.location.href = '/service-desk/tickets/new')}
-          className="primary-button px-4 py-2.5 text-sm font-medium min-h-[44px] min-w-[44px] w-full md:w-auto"
-        >
-          <Plus size={14} /> New Ticket
-        </button>
-      </header>
-
-      {/* Filter Toolbar */}
-      <motion.section
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 100 }}
-        className="border border-jt-border bg-jt-surface rounded-[var(--jt-radius-lg)] shadow-sm overflow-hidden"
-      >
-        <CardHeader className="border-b border-jt-border/50 pb-4">
-          <div className="flex items-center gap-2">
-            <Filter size={16} className="text-jt-muted" />
-            <CardTitle className="text-base mb-0">Filters</CardTitle>
-          </div>
-        </CardHeader>
-        <CardContent className="p-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-3">
-            <div className="relative flex-1 min-w-[0]">
-              <Search
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-jt-muted"
-                size={16}
-              />
-              <input
-                type="text"
-                placeholder="Search tickets..."
-                className="w-full pl-10 pr-4 py-3 border border-jt-border rounded-lg bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal transition-all"
-                value={filters.search}
-                onChange={(e) => setFilters({ ...filters, search: e.target.value })}
-              />
-            </div>
-            <select
-              className="border border-jt-border rounded-lg bg-jt-surface px-3 py-3 text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal transition-all"
-              value={filters.status}
-              onChange={(e) => setFilters({ ...filters, status: e.target.value })}
-            >
-              <option value="">All Statuses</option>
-              {statusOptions.map((s) => (
-                <option key={s} value={s}>
-                  {s.replace('_', ' ')}
-                </option>
-              ))}
-            </select>
-            <select
-              className="border border-jt-border rounded-lg bg-jt-surface px-3 py-3 text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal transition-all"
-              value={filters.priority}
-              onChange={(e) => setFilters({ ...filters, priority: e.target.value })}
-            >
-              <option value="">All Priorities</option>
-              {priorityOptions.map((p) => (
-                <option key={p} value={p}>{p}</option>
-              ))}
-            </select>
-            <select
-              className="border border-jt-border rounded-lg bg-jt-surface px-3 py-3 text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal transition-all"
-              value={filters.assignee}
-              onChange={(e) => setFilters({ ...filters, assignee: e.target.value })}
-            >
-              <option value="">All Assignees</option>
-              {members.map((m) => (
-                <option key={m.userId} value={m.userId}>
-                  {m.name} ({m.role})
-                </option>
-              ))}
-            </select>
-          </div>
-        </CardContent>
-      </motion.section>
-
-      {/* Ticket List */}
-      {loading ? (
-        <motion.section
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          className="border border-jt-border bg-jt-surface rounded-[var(--jt-radius-lg)] shadow-sm"
-        >
-          <div className="p-8 flex items-center justify-center gap-3">
-            <div className="h-5 w-24 rounded-full bg-jt-border/50 animate-pulse" />
-            <div className="h-5 w-48 rounded-full bg-jt-border/50 animate-pulse" />
-            <p className="text-sm text-jt-muted">Loading tickets…</p>
-          </div>
-        </motion.section>
-      ) : filteredTickets.length === 0 ? (
-        <motion.section
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          className="border border-jt-border bg-jt-surface rounded-[var(--jt-radius-lg)] shadow-sm"
-        >
-          <div className="p-10 flex flex-col items-center justify-center text-center">
-            <FileTextIcon size={36} className="text-jt-muted/50 mb-4" />
-            <CardTitle className="text-base mb-1">No tickets found</CardTitle>
-            <CardDescription className="text-center max-w-xs">
-              Adjust your filters or create a new ticket to get started.
-            </CardDescription>
-            <button
-              onClick={() => (window.location.href = '/service-desk/tickets/new')}
-              className="mt-4 primary-button px-5"
-            >
-              <Plus size={14} /> Create Ticket
-            </button>
-          </div>
-        </motion.section>
-      ) : (
-        <motion.section
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="border border-jt-border bg-jt-surface rounded-[var(--jt-radius-lg)] shadow-sm overflow-hidden"
-        >
-          {/* Mobile: Card-based list */}
-          <div className="md:hidden space-y-3 p-4">
-            {filteredTickets.map((ticket) => (
-              <div
-                key={ticket.id}
-                className="flex flex-col gap-3 p-4 rounded-xl border border-jt-border bg-jt-surface/50 hover:bg-jt-surface transition-colors group active:scale-[0.98] transition-transform"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <button
-                    onClick={() => openTicketDetails(ticket)}
-                    className="text-sm font-medium text-jt-primary underline underline-offset-4 hover:text-jt-teal-dark focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
-                    aria-label={`View ticket: ${ticket.title}`}
-                  >
-                    {ticket.title}
-                  </button>
-                  <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold border min-h-[20px] min-w-[20px] ${statusColor(ticket.status)}`}
-                    aria-label={`Status: ${statusLabel(ticket.status)}`}
-                  >
-                    <span className={`w-1.5 h-1.5 rounded-full bg-current ${ticket.status === 'resolved' || ticket.status === 'closed' ? 'opacity-100' : 'opacity-60'}`} />
-                    {statusLabel(ticket.status)}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-xs text-jt-muted">
-                  <span>
-                    <span className="font-medium text-jt-text">Customer:</span> {ticket.customerId}
-                  </span>
-                  <span>
-                    <span className="font-medium text-jt-text">Priority:</span>{' '}
-                    {ticket.priority.charAt(0).toUpperCase() + ticket.priority.slice(1)}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-xs text-jt-muted">
-                  <span>
-                    <span className="font-medium text-jt-text">Assignee:</span>{' '}
-                    {ticket.assigneeUserId
-                      ? members.find((m) => m.userId === ticket.assigneeUserId)?.name ||
-                        ticket.assigneeUserId
-                      : '—'}
-                  </span>
-                  <span>
-                    <span className="font-medium text-jt-text">Created:</span>{' '}
-                    {new Date(ticket.createdAt).toLocaleDateString()}
-                  </span>
-                </div>
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-jt-border/50">
-                  {ticket.status !== 'resolved' && ticket.status !== 'closed' && (
-                    <button
-                      onClick={() => handleAction(ticket.id, 'resolve')}
-                      className="text-xs font-medium text-green-600 hover:bg-green-50 active:bg-green-100 px-3 py-1.5 rounded-lg transition-all"
-                      aria-label="Resolve ticket"
-                    >
-                      Resolve
-                    </button>
-                  )}
-                  {ticket.status !== 'closed' && (
-                    <button
-                      onClick={() => handleAction(ticket.id, 'close')}
-                      className="text-xs font-medium text-rose-600 hover:bg-rose-50 active:bg-rose-100 px-3 py-1.5 rounded-lg transition-all"
-                      aria-label="Close ticket"
-                    >
-                      Close
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Desktop: Table */}
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left">
-              <thead>
-                <tr className="border-b border-jt-border/50 bg-jt-surface/50 sticky top-0 z-10">
-                  <th
-                    className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider cursor-pointer select-none hover:bg-jt-surface/30 transition-colors"
-                    onClick={() => {}}
-                  >
-                    Ticket
-                  </th>
-                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
-                    Customer
-                  </th>
-                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
-                    Status
-                  </th>
-                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
-                    Priority
-                  </th>
-                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
-                    Assignee
-                  </th>
-                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
-                    Created
-                  </th>
-                  <th className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider text-right">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-jt-border/50">
-                {filteredTickets.map((ticket, i) => (
-                  <motion.tr
-                    key={ticket.id}
-                    initial="hidden"
-                    animate={mounted ? 'visible' : 'hidden'}
-                    variants={rowVariants}
-                    transition={{ delay: 100 + i * 25 }}
-                    className={`hover:bg-jt-surface/50 transition-colors group border-b border-jt-border/50 last:border-0 ${i % 2 === 1 ? 'bg-jt-surface/30' : ''}`}
-                  >
-                    <td className="px-4 py-3.5">
-                      <button
-                        onClick={() => openTicketDetails(ticket)}
-                        className="text-sm font-medium text-jt-primary underline underline-offset-4 hover:text-jt-teal-dark focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
-                        aria-label={`View ticket: ${ticket.title}`}
-                      >
-                        {ticket.title}
-                      </button>
-                    </td>
-                    <td className="px-4 py-3.5 text-sm text-jt-text truncate max-w-[120px]">
-                      {ticket.customerId}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border min-h-[20px] min-w-[20px] ${statusColor(ticket.status)}`}
-                        aria-label={`Status: ${statusLabel(ticket.status)}`}
-                      >
-                        <span className={`w-1.5 h-1.5 rounded-full bg-current ${ticket.status === 'resolved' || ticket.status === 'closed' ? 'opacity-100' : 'opacity-60'}`} />
-                        {statusLabel(ticket.status)}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border min-h-[20px] min-w-[20px] ${priorityColor(ticket.priority)}`}
-                        aria-label={`Priority: ${ticket.priority}`}
-                      >
-                        <span className={`w-1.5 h-1.5 rounded-full bg-current ${ticket.priority === 'critical' || ticket.priority === 'urgent' ? 'opacity-100' : 'opacity-60'}`} />
-                        {ticket.priority.charAt(0).toUpperCase() + ticket.priority.slice(1)}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className="text-sm truncate max-w-[100px] block text-jt-text">
-                        {ticket.assigneeUserId
-                          ? members.find((m) => m.userId === ticket.assigneeUserId)?.name ||
-                            ticket.assigneeUserId
-                          : '—'}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-sm text-jt-muted">
-                      {new Date(ticket.createdAt).toLocaleDateString()}
-                    </td>
-                    <td className="px-4 py-3.5 text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        <button
-                          onClick={() => openTicketDetails(ticket)}
-                          className="row-action text-jt-primary hover:bg-jt-surface/50 focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
-                          aria-label="View ticket details"
-                          title="View"
-                        >
-                          <MoreHorizontal size={16} />
-                        </button>
-                        {ticket.status !== 'resolved' && ticket.status !== 'closed' && (
-                          <button
-                            onClick={() => handleAction(ticket.id, 'resolve')}
-                            className="row-action text-green-600 hover:bg-green-50 focus-visible:ring-2 focus-visible:ring-green-500 focus-visible:ring-offset-2 disabled:opacity-50"
-                            disabled={submitting}
-                            aria-label="Resolve ticket"
-                            title="Resolve"
-                          >
-                            <ChevronDown size={16} />
-                          </button>
-                        )}
-                        {ticket.status !== 'closed' && (
-                          <button
-                            onClick={() => handleAction(ticket.id, 'close')}
-                            className="row-action text-rose-600 hover:bg-rose-50 focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 disabled:opacity-50"
-                            disabled={submitting}
-                            aria-label="Close ticket"
-                            title="Close"
-                          >
-                            <X size={16} />
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </motion.tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </motion.section>
       )}
 
-      {/* Ticket Detail Modal */}
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <MetricCard
+          label="Open Queue"
+          value={openCount}
+          note="New & awaiting action"
+          icon={<Ticket className="h-4 w-4" />}
+          tone="teal"
+        />
+        <MetricCard
+          label="Active Cases"
+          value={activeCount}
+          note="Open, in-progress & on hold"
+          icon={<Clock className="h-4 w-4" />}
+          tone="warning"
+        />
+        <MetricCard
+          label="Resolved & Closed"
+          value={resolvedCount}
+          note="Completed support requests"
+          icon={<CheckCircle2 className="h-4 w-4" />}
+          tone="success"
+        />
+      </div>
+
+      <DataTable
+        data={filteredTickets}
+        columns={columns}
+        rowKey={(t) => t.id}
+        loading={loading}
+        error={error}
+        onRetry={loadData}
+        searchPlaceholder="Search tickets by subject or customer..."
+        searchPredicate={(t, q) =>
+          [t.title, customerMap.get(t.customerId), t.status, t.priority]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+            .includes(q)
+        }
+        filters={[
+          {
+            id: 'status',
+            label: 'Filter by status',
+            value: statusFilter,
+            onChange: setStatusFilter,
+            options: [
+              { label: 'All statuses', value: 'all' },
+              { label: 'Open', value: 'open' },
+              { label: 'In Progress', value: 'in_progress' },
+              { label: 'On Hold', value: 'on_hold' },
+              { label: 'Resolved', value: 'resolved' },
+              { label: 'Closed', value: 'closed' },
+              { label: 'Cancelled', value: 'cancelled' },
+            ],
+          },
+          {
+            id: 'priority',
+            label: 'Filter by priority',
+            value: priorityFilter,
+            onChange: setPriorityFilter,
+            options: [
+              { label: 'All priorities', value: 'all' },
+              { label: 'Low', value: 'low' },
+              { label: 'Normal', value: 'normal' },
+              { label: 'High', value: 'high' },
+              { label: 'Critical', value: 'critical' },
+              { label: 'Urgent', value: 'urgent' },
+            ],
+          },
+          {
+            id: 'assignee',
+            label: 'Filter by assignee',
+            value: assigneeFilter,
+            onChange: setAssigneeFilter,
+            options: [
+              { label: 'All assignees', value: 'all' },
+              ...members
+                .filter((m) => m.userId)
+                .map((m) => ({ label: `${m.userName || 'Staff'} (${m.role})`, value: m.userId! })),
+            ],
+          },
+        ]}
+        exportFilename="service-desk-tickets"
+        emptyTitle="No service tickets match"
+        emptyDescription="Adjust queue filters or log a new customer support ticket."
+        emptyAction={
+          <Link href="/service-desk/tickets/new" className="primary-button">
+            <Plus className="h-4 w-4" />
+            Create Ticket
+          </Link>
+        }
+      />
+
       {openTicket && (
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.95 }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm"
-        >
+        <div className="modal-backdrop" onClick={() => !submitting && setOpenTicket(null)}>
           <div
-            className="bg-jt-surface rounded-[var(--jt-radius-lg)] shadow-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto border border-jt-border/50"
+            className="modal-card max-w-3xl"
             role="dialog"
             aria-modal="true"
+            aria-labelledby="ticket-detail-title"
+            onClick={(e) => e.stopPropagation()}
           >
-            <div className="p-6 border-b border-jt-border/50 flex items-center justify-between gap-4">
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => (window.location.href = '/service-desk')}
-                  className="text-jt-muted hover:text-jt-primary transition-colors flex items-center gap-1 px-2 py-1 rounded hover:bg-jt-surface/50"
-                  title="Back to Dashboard"
-                >
-                  <ArrowLeft size={14} /> Dashboard
-                </button>
+            <div className="mb-4 flex items-start justify-between gap-3 border-b border-border pb-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge status={openTicket.ticket?.status || 'open'} />
+                  <StatusBadge status={openTicket.ticket?.priority || 'normal'} />
+                </div>
+                <h2 id="ticket-detail-title" className="mt-1.5 text-lg font-semibold text-foreground">
+                  {openTicket.ticket?.title || 'Ticket Details'}
+                </h2>
               </div>
-              <h2 className="text-xl font-semibold text-jt-text-strong">
-                {openTicket.ticket?.title || 'Ticket Details'}
-              </h2>
               <button
+                type="button"
+                className="icon-button"
                 onClick={() => setOpenTicket(null)}
-                className="text-jt-muted hover:text-jt-text transition-colors focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
                 aria-label="Close ticket details"
               >
-                ✕
+                <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="p-6">
-              <div className="grid grid-cols-2 gap-6 mb-6">
-                <div>
-                  <p className="text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Status
-                  </p>
-                  <p className="font-medium">
-                    <span
-                      className={`px-2 py-1 rounded-full text-[10px] font-semibold border ${statusColor(openTicket.ticket?.status)}`}
-                    >
-                      {openTicket.ticket?.status?.replace('_', ' ')}
-                    </span>
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Priority
-                  </p>
-                  <p className="font-medium">
-                    <span
-                      className={`px-2 py-1 rounded-full text-[10px] font-semibold border ${priorityColor(openTicket.ticket?.priority)}`}
-                    >
-                      {openTicket.ticket?.priority}
-                    </span>
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Assignee
-                  </p>
-                  <p className="font-medium text-jt-text">
-                    {openTicket.ticket?.assigneeUserId
-                      ? members.find((m) => m.userId === openTicket.ticket?.assigneeUserId)?.name ||
-                        openTicket.ticket?.assigneeUserId
-                      : 'Unassigned'}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Customer
-                  </p>
-                  <p className="font-medium text-jt-text truncate">
-                    {openTicket.ticket?.customerId}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Created
-                  </p>
-                  <p className="font-medium text-jt-text">
-                    {new Date(openTicket.ticket?.createdAt).toLocaleString()}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Last Updated
-                  </p>
-                  <p className="font-medium text-jt-text">
-                    {new Date(openTicket.ticket?.updatedAt).toLocaleString()}
-                  </p>
+
+            <div className="mb-5 grid gap-3 rounded-lg border border-border bg-muted/30 p-3.5 text-xs sm:grid-cols-3">
+              <div>
+                <div className="text-[11px] text-muted-foreground">Customer</div>
+                <div className="mt-0.5 font-medium text-foreground">
+                  {customerMap.get(openTicket.ticket?.customerId) ??
+                    openTicket.ticket?.customerId}
                 </div>
               </div>
-
-              <div className="mb-6">
-                <p className="text-xs font-semibold text-jt-muted uppercase tracking-wider mb-2">
-                  Description
-                </p>
-                <p className="text-jt-text whitespace-pre-wrap">
-                  {openTicket.ticket?.description || 'No description'}
-                </p>
-              </div>
-
-              <div className="mb-6">
-                <div className="flex items-center justify-between mb-3">
-                  <p className="text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Comments
-                  </p>
-                  {openTicket.ticket && (
-                    <div className="flex items-center gap-2">
-                      <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={commentInternal}
-                          onChange={(e) => setCommentInternal(e.target.checked)}
-                          className="rounded border-jt-border text-jt-teal"
-                        />
-                        Internal
-                      </label>
-                    </div>
-                  )}
-                </div>
-                <div className="space-y-3 mb-4 max-h-60 overflow-y-auto pr-2">
-                  {openTicket.comments?.map((comment: any) => (
-                    <div
-                      key={comment.id}
-                      className={`p-3.5 rounded-lg border ${
-                        comment.isInternal
-                          ? 'bg-amber-50 border-amber-100'
-                          : 'bg-jt-surface border-jt-border'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-1.5">
-                        <span className="text-xs font-medium text-jt-text">
-                          {comment.authorUserId}
-                        </span>
-                        <span className="text-[10px] text-jt-muted">
-                          {new Date(comment.createdAt).toLocaleString()}
-                        </span>
-                      </div>
-                      <p className="text-sm text-jt-text whitespace-pre-wrap">{comment.body}</p>
-                      {comment.isInternal && (
-                        <span className="text-[10px] font-semibold text-amber-700 bg-amber-100/50 px-1.5 py-0.5 rounded">
-                          Internal
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                  {openTicket.events?.map((event: any) => (
-                    <div
-                      key={event.id}
-                      className="p-3 rounded-lg border border-blue-100 bg-blue-50"
-                    >
-                      <span className="text-[10px] font-semibold text-blue-700">
-                        {event.eventType.replace('_', ' ')}
-                      </span>
-                      {event.fromValue && <span className="mx-1 text-jt-muted">→</span>}
-                      {event.toValue && (
-                        <span className="text-[10px] text-blue-700">{event.toValue}</span>
-                      )}
-                      <span className="text-[10px] text-jt-muted ml-1">
-                        {new Date(event.createdAt).toLocaleString()}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-                <div className="flex gap-2">
-                  <textarea
-                    value={commentText}
-                    onChange={(e) => setCommentText(e.target.value)}
-                    placeholder="Add a comment..."
-                    className="flex-1 border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal transition-all"
-                    rows={3}
-                  />
-                  <button
-                    onClick={() => openTicket.ticket && handleAddComment(openTicket.ticket.id)}
-                    disabled={submitting || !commentText.trim()}
-                    className="primary-button px-5"
+              <div>
+                <div className="text-[11px] text-muted-foreground">Assignee</div>
+                <div className="mt-0.5 flex items-center gap-1.5">
+                  <UserCheck className="h-3.5 w-3.5 text-muted-foreground" />
+                  <select
+                    aria-label="Assign ticket"
+                    className="h-7 rounded border border-border bg-card px-2 text-xs text-foreground"
+                    value={openTicket.ticket?.assigneeUserId || ''}
+                    onChange={(e) =>
+                      openTicket.ticket && handleAssign(openTicket.ticket.id, e.target.value)
+                    }
+                    disabled={submitting}
                   >
-                    {submitting ? 'Posting...' : 'Post Comment'}
-                  </button>
+                    <option value="">Unassigned</option>
+                    {members
+                      .filter((m) => m.userId)
+                      .map((m) => (
+                        <option key={m.userId!} value={m.userId!}>
+                          {m.userName || m.userId}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-muted-foreground">Created</div>
+                <div className="mt-0.5 tabular-nums text-foreground">
+                  {new Date(openTicket.ticket?.createdAt).toLocaleString()}
                 </div>
               </div>
             </div>
-          </div>
-        </motion.div>
-      )}
 
-      {/* Confirmation dialog for destructive actions */}
-      {confirmAction && (
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.95 }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
-        >
-          <div
-            className="bg-jt-surface rounded-[var(--jt-radius-lg)] shadow-2xl max-w-md w-full border border-jt-border/50"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="confirm-dialog-title"
-          >
-            <div className="p-6">
-              <h3 id="confirm-dialog-title" className="text-lg font-semibold text-jt-text-strong">
-                Confirm {confirmAction.action === 'close' ? 'Close' : 'Resolve'} Ticket
-              </h3>
-              <p className="mt-2 text-sm text-jt-muted">
-                {confirmAction.action === 'close'
-                  ? 'Closing this ticket cannot be undone. Are you sure?'
-                  : 'Resolving this ticket will mark it as complete. Are you sure?'}
+            <div className="mb-5">
+              <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Issue Description
+              </div>
+              <p className="whitespace-pre-wrap rounded-lg border border-border bg-card p-3 text-xs leading-relaxed text-foreground">
+                {openTicket.ticket?.description || 'No description provided.'}
               </p>
-              <div className="mt-6 flex justify-end gap-3">
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <MessageSquare className="h-3.5 w-3.5 text-[var(--jt-teal)]" />
+                  Conversation & Audit Events
+                </div>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={commentInternal}
+                    onChange={(e) => setCommentInternal(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-[var(--jt-forest)]"
+                  />
+                  Internal staff note
+                </label>
+              </div>
+
+              <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                {openTicket.comments?.map((c: any) => (
+                  <div
+                    key={c.id}
+                    className={`rounded-lg border p-3 text-xs ${
+                      c.isInternal
+                        ? 'border-[var(--jt-warning-border)] bg-[var(--jt-warning-bg)]'
+                        : 'border-border bg-card'
+                    }`}
+                  >
+                    <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
+                      <span className="font-semibold text-foreground">
+                        {memberMap.get(c.authorUserId) || 'Participant'}
+                        {c.isInternal ? ' · Internal Note' : ''}
+                      </span>
+                      <span className="tabular-nums">
+                        {new Date(c.createdAt).toLocaleString()}
+                      </span>
+                    </div>
+                    <p className="whitespace-pre-wrap text-foreground">{c.body}</p>
+                  </div>
+                ))}
+                {openTicket.events?.map((ev: any) => (
+                  <div
+                    key={ev.id}
+                    className="flex items-center justify-between rounded-md border border-border/60 bg-muted/30 px-3 py-2 text-[11px] text-muted-foreground"
+                  >
+                    <span>
+                      <strong className="text-foreground">
+                        {String(ev.eventType).replaceAll('_', ' ')}
+                      </strong>
+                      {ev.toValue ? ` → ${ev.toValue}` : ''}
+                    </span>
+                    <span className="tabular-nums">{new Date(ev.createdAt).toLocaleString()}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex gap-2">
+                <textarea
+                  rows={2}
+                  value={commentText}
+                  onChange={(e) => setCommentText(e.target.value)}
+                  placeholder={commentInternal ? 'Add an internal staff note...' : 'Write a response to the customer...'}
+                  className="flex-1 rounded-md border border-border bg-card px-3 py-2 text-xs text-foreground"
+                />
                 <button
-                  onClick={() => setConfirmAction(null)}
-                  className="px-4 py-2.5 text-sm font-medium text-jt-muted hover:bg-jt-surface/50 rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
+                  type="button"
+                  disabled={submitting || !commentText.trim()}
+                  onClick={() => openTicket.ticket && handleAddComment(openTicket.ticket.id)}
+                  className="primary-button self-end"
                 >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleConfirmAction}
-                  disabled={submitting}
-                  className="px-4 py-2.5 text-sm font-medium text-white bg-jt-teal hover:bg-jt-teal-dark rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2 disabled:opacity-50"
-                >
-                  {submitting ? 'Processing…' : confirmAction.action === 'close' ? 'Close Ticket' : 'Resolve Ticket'}
+                  <Send className="h-3.5 w-3.5" />
+                  {submitting ? 'Sending...' : 'Send'}
                 </button>
               </div>
             </div>
+
+            <div className="mt-5 flex justify-end gap-2 border-t border-border pt-4">
+              {openTicket.ticket?.status !== 'resolved' && openTicket.ticket?.status !== 'closed' && (
+                <button
+                  type="button"
+                  className="button-secondary"
+                  onClick={() =>
+                    setConfirmAction({ ticketId: openTicket.ticket.id, action: 'resolve' })
+                  }
+                >
+                  Resolve Ticket
+                </button>
+              )}
+              {openTicket.ticket?.status !== 'closed' && (
+                <button
+                  type="button"
+                  className="row-action danger"
+                  onClick={() =>
+                    setConfirmAction({ ticketId: openTicket.ticket.id, action: 'close' })
+                  }
+                >
+                  Close Ticket
+                </button>
+              )}
+            </div>
           </div>
-        </motion.div>
+        </div>
       )}
-    </div>
+
+      <ConfirmDialog
+        open={Boolean(confirmAction)}
+        title={confirmAction?.action === 'close' ? 'Close Service Ticket' : 'Resolve Service Ticket'}
+        description={
+          confirmAction?.action === 'close'
+            ? 'Closing this ticket finalizes the case and prevents further updates.'
+            : 'Mark this ticket as resolved? The client will see the resolved status.'
+        }
+        confirmLabel={confirmAction?.action === 'close' ? 'Close Ticket' : 'Resolve Ticket'}
+        destructive={confirmAction?.action === 'close'}
+        busy={submitting}
+        onConfirm={handleConfirmTicketAction}
+        onClose={() => setConfirmAction(null)}
+      />
+    </StandaloneShell>
   );
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
 
 export default function Error({
   error,
@@ -14,18 +15,22 @@ export default function Error({
   }, [error]);
 
   return (
-    <div className="page-content">
-      <div className="panel empty-panel error-panel" role="alert">
-        <span className="empty-icon" aria-hidden="true">
-          !
-        </span>
-        <h1>Something didn&apos;t load</h1>
-        <p>
-          We couldn&apos;t load this part of your workspace right now. Your data is safe. Please try
-          again, and if the problem continues, check your connection or sign in again.
+    <div className="flex min-h-screen items-center justify-center bg-background px-4 py-12 text-foreground">
+      <div
+        role="alert"
+        className="w-full max-w-md rounded-[var(--jt-radius-lg)] border border-border bg-card p-7 text-center shadow-[var(--jt-shadow-md)]"
+      >
+        <div className="mx-auto mb-4 grid h-11 w-11 place-items-center rounded-lg bg-[var(--jt-danger-bg)] text-[var(--jt-danger-fg)]">
+          <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+        </div>
+        <h1 className="text-lg font-semibold text-foreground">Something didn&apos;t load</h1>
+        <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+          We couldn&apos;t load this workspace view right now. Your accounting and transaction
+          records remain safe. Please retry or sign in again.
         </p>
-        <div className="heading-actions" style={{ marginTop: 8, justifyContent: 'center' }}>
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
           <button type="button" className="primary-button" onClick={() => reset()}>
+            <RefreshCw className="h-3.5 w-3.5" />
             Try again
           </button>
           <button
@@ -33,7 +38,7 @@ export default function Error({
             className="button-secondary"
             onClick={() => window.location.assign('/sign-in')}
           >
-            Go to sign-in
+            Go to sign in
           </button>
         </div>
       </div>

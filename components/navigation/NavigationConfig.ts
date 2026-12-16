@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Unified Navigation Configuration for JITHUB-TEQ
  * Single source of truth for all navigation items, permissions, and responsive behavior
  */
@@ -38,8 +38,19 @@ import {
   FileText as FileTextIcon,
 } from 'lucide-react'
 
+export type NavigationSection =
+  | Section
+  | 'Suppliers'
+  | 'Purchase Orders'
+  | 'Goods Receipts'
+  | 'Stock Movements'
+  | 'Service Desk'
+  | 'Client Portal'
+  | 'User management'
+  | 'Audit logs'
+
 export interface NavigationItem {
-  id: Section
+  id: NavigationSection
   label: string
   icon: typeof LayoutDashboard
   group: 'WORKSPACE' | 'MANAGE' | 'ADMINISTRATION'

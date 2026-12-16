@@ -17,7 +17,8 @@ export const auth = betterAuth({
     origin(process.env.VERCEL_PROJECT_PRODUCTION_URL) ??
     origin(process.env.VERCEL_URL) ??
     process.env.V0_RUNTIME_URL ??
-    (process.env.NODE_ENV === 'development' ? previewOrigin : undefined),
+    process.env.APP_URL ??
+    'http://localhost:3000',
   emailAndPassword: {
     enabled: true,
     autoSignIn: true,
@@ -42,9 +43,13 @@ export const auth = betterAuth({
     },
   },
   trustedOrigins: [
+    'http://localhost:3000',
+    'http://0.0.0.0:3000',
+    'https://*.run.app',
+    ...(process.env.APP_URL ? [process.env.APP_URL] : []),
+    ...(process.env.BETTER_AUTH_URL ? [process.env.BETTER_AUTH_URL] : []),
     ...(process.env.NODE_ENV === 'development'
       ? [
-          'http://localhost:3000',
           ...(process.env.V0_RUNTIME_URL ? [process.env.V0_RUNTIME_URL] : []),
           ...(process.env.V0_DEV_APP_URL ? [process.env.V0_DEV_APP_URL] : []),
           ...(process.env.V0_BUILD_URL ? [process.env.V0_BUILD_URL] : []),
@@ -62,7 +67,10 @@ export const auth = betterAuth({
       : []),
   ],
   session: { expiresIn: 60 * 60 * 24 * 7, updateAge: 60 * 60 * 24 },
-  ...(process.env.NODE_ENV === 'development'
+  ...(process.env.NODE_ENV === 'development' ||
+  process.env.VERCEL_ENV === 'preview' ||
+  process.env.BETTER_AUTH_URL?.includes('.run.app') ||
+  process.env.APP_URL?.includes('.run.app')
     ? {
         advanced: {
           defaultCookieAttributes: { sameSite: 'none' as const, secure: true },

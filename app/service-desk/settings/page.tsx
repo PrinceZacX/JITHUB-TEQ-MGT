@@ -1,21 +1,40 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { Plus, Edit, X, Trash2, Check, MoreHorizontal } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Clock, Edit3, Plus, Shield, Star, Trash2, X } from 'lucide-react';
+import { getShellContext } from '@/app/actions/finance';
 import {
-  listServiceLevelPolicies,
   createServiceLevelPolicy,
-  updateServiceLevelPolicy,
   deleteServiceLevelPolicy,
+  listServiceLevelPolicies,
+  updateServiceLevelPolicy,
 } from '@/app/actions/service-desk';
+import { PageHeader, type ErpShellContext } from '@/components/erp/ErpShell';
+import { StandaloneShell } from '@/components/erp/StandaloneShell';
+import { MetricCard } from '@/components/erp/MetricCard';
+import { StatusBadge } from '@/components/erp/StatusBadge';
+import { DataTable, type DataColumn } from '@/components/erp/DataTable';
+import { ConfirmDialog } from '@/components/erp/ConfirmDialog';
+import { FormSection } from '@/components/erp/WorkflowWidgets';
 
 type Priority = 'low' | 'normal' | 'high' | 'critical' | 'urgent';
 
+const PRIORITY_OPTIONS: Priority[] = ['low', 'normal', 'high', 'critical', 'urgent'];
+
 export default function ServiceDeskSettingsPage() {
+  const [shell, setShell] = useState<ErpShellContext | null>(null);
   const [policies, setPolicies] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [openForm, setOpenForm] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState('');
+
+  const [modalOpen, setModalOpen] = useState(false);
   const [editingPolicy, setEditingPolicy] = useState<any | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
   const [form, setForm] = useState<{
     name: string;
     description: string;
@@ -31,48 +50,52 @@ export default function ServiceDeskSettingsPage() {
     responseMinutes: 60,
     resolutionMinutes: 480,
     isDefault: false,
-    appliesToPriorities: ['low', 'normal', 'high', 'critical', 'urgent'],
+    appliesToPriorities: [...PRIORITY_OPTIONS],
     businessHoursOnly: true,
     timezone: 'Africa/Kampala',
   });
-  const [submitting, setSubmitting] = useState(false);
 
-  const priorityOptions: Priority[] = ['low', 'normal', 'high', 'critical', 'urgent'];
-
-  async function loadData() {
+  const loadData = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      const data = await listServiceLevelPolicies();
+      const [ctx, data] = await Promise.all([
+        getShellContext(),
+        listServiceLevelPolicies(),
+      ]);
+      setShell(ctx);
       setPolicies(data);
     } catch (err) {
-      console.error('Failed to load policies:', err);
+      setError(err instanceof Error ? err.message : 'Unable to load SLA policies.');
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
 
-  function resetForm() {
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(''), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  function openCreate() {
+    setEditingPolicy(null);
     setForm({
       name: '',
       description: '',
       responseMinutes: 60,
       resolutionMinutes: 480,
       isDefault: false,
-      appliesToPriorities: ['low', 'normal', 'high', 'critical', 'urgent'],
+      appliesToPriorities: [...PRIORITY_OPTIONS],
       businessHoursOnly: true,
       timezone: 'Africa/Kampala',
     });
-    setEditingPolicy(null);
-    setOpenForm(false);
-  }
-
-  function openCreate() {
-    resetForm();
-    setOpenForm(true);
+    setFormError('');
+    setModalOpen(true);
   }
 
   function openEdit(policy: any) {
@@ -82,186 +105,356 @@ export default function ServiceDeskSettingsPage() {
       description: policy.description || '',
       responseMinutes: policy.responseMinutes,
       resolutionMinutes: policy.resolutionMinutes,
-      isDefault: policy.isDefault,
-      appliesToPriorities: policy.appliesToPriorities || [
-        'low',
-        'normal',
-        'high',
-        'critical',
-        'urgent',
-      ],
+      isDefault: Boolean(policy.isDefault),
+      appliesToPriorities: policy.appliesToPriorities || [...PRIORITY_OPTIONS],
       businessHoursOnly: policy.businessHoursOnly !== false,
       timezone: policy.timezone || 'Africa/Kampala',
     });
-    setOpenForm(true);
+    setFormError('');
+    setModalOpen(true);
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSubmitting(true);
+    setFormError('');
     try {
       if (editingPolicy) {
         await updateServiceLevelPolicy({ id: editingPolicy.id, ...form });
+        setToast(`Updated SLA policy "${form.name}".`);
       } else {
         await createServiceLevelPolicy(form);
+        setToast(`Created SLA policy "${form.name}".`);
       }
-      resetForm();
+      setModalOpen(false);
       await loadData();
-    } catch (err: any) {
-      alert(err.message || 'Failed to save policy');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to save SLA policy.');
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function handleDelete(policyId: string) {
-    if (!confirm('Delete this SLA policy? This cannot be undone.')) return;
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await deleteServiceLevelPolicy(policyId);
+      await deleteServiceLevelPolicy(deleteTarget.id);
+      setToast(`Deleted SLA policy "${deleteTarget.name}".`);
+      setDeleteTarget(null);
       await loadData();
-    } catch (err: any) {
-      alert(err.message || 'Failed to delete policy');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete policy.');
+    } finally {
+      setDeleting(false);
     }
   }
 
-  return (
-    <div className="space-y-6 md:space-y-12">
-      <header className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-center">
-        <div className="flex-1">
-          <h1 className="text-2xl md:text-[34px] font-bold text-jt-text">
-            SLA Policies
-          </h1>
-          <p className="text-jt-muted text-sm">
-            Manage service level agreements for your support team
-          </p>
-        </div>
-        <button
-          className="primary-button px-4 py-2.5 text-sm font-medium min-h-[44px] min-w-[44px]"
-          onClick={openCreate}
-        >
-          <Plus size={14} /> Create Policy
-        </button>
-      </header>
+  const defaultPolicy = policies.find((p) => p.isDefault);
 
-      {openForm && (
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-          <div className="p-6 border-b border-jt-border/50">
-            <h3 className="text-lg font-semibold text-jt-text">
-              {editingPolicy ? 'Edit Policy' : 'Create New Policy'}
-            </h3>
+  const columns: DataColumn<any>[] = [
+    {
+      id: 'name',
+      header: 'Policy Name',
+      sortable: true,
+      sortValue: (p) => p.name,
+      csvValue: (p) => p.name,
+      cell: (p) => (
+        <div>
+          <div className="flex items-center gap-2 font-medium text-foreground">
+            <span>{p.name}</span>
+            {p.isDefault && <StatusBadge status="active" label="Default" />}
           </div>
-          <div className="p-6">
-            <form onSubmit={handleSubmit} className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div>
-                  <label className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5">
-                    Policy Name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                    value={form.name}
-                    onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    placeholder="e.g. Standard Support"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5">
-                    Timezone
-                  </label>
-                  <input
-                    type="text"
-                    className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                    value={form.timezone}
-                    onChange={(e) => setForm({ ...form, timezone: e.target.value })}
-                    placeholder="Africa/Kampala"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5">
-                    Response Time (minutes)
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    required
-                    className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                    value={form.responseMinutes}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        responseMinutes: parseInt(e.target.value) || 60,
-                      })
-                    }
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5">
-                    Resolution Time (minutes)
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    required
-                    className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                    value={form.resolutionMinutes}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        resolutionMinutes: parseInt(e.target.value) || 480,
-                      })
-                    }
-                  />
-                </div>
-              </div>
+          {p.description && (
+            <div className="text-[11px] text-muted-foreground">{p.description}</div>
+          )}
+        </div>
+      ),
+    },
+    {
+      id: 'response',
+      header: 'First Response',
+      align: 'right',
+      sortable: true,
+      sortValue: (p) => Number(p.responseMinutes),
+      csvValue: (p) => `${p.responseMinutes} min`,
+      cell: (p) => <span className="tabular-nums font-medium">{p.responseMinutes} min</span>,
+    },
+    {
+      id: 'resolution',
+      header: 'Resolution Target',
+      align: 'right',
+      sortable: true,
+      sortValue: (p) => Number(p.resolutionMinutes),
+      csvValue: (p) => `${p.resolutionMinutes} min`,
+      cell: (p) => <span className="tabular-nums font-medium">{p.resolutionMinutes} min</span>,
+    },
+    {
+      id: 'schedule',
+      header: 'Coverage',
+      csvValue: (p) => `${p.businessHoursOnly ? 'Business Hours' : '24/7'} (${p.timezone})`,
+      cell: (p) => (
+        <div className="text-xs">
+          <div className="text-foreground">{p.businessHoursOnly ? 'Business Hours' : '24/7'}</div>
+          <div className="text-[11px] text-muted-foreground">{p.timezone}</div>
+        </div>
+      ),
+    },
+    {
+      id: 'priorities',
+      header: 'Priorities',
+      csvValue: (p) => (p.appliesToPriorities || []).join(', '),
+      cell: (p) => (
+        <span className="text-xs capitalize text-muted-foreground">
+          {(p.appliesToPriorities || []).join(', ') || 'All'}
+        </span>
+      ),
+    },
+    {
+      id: 'actions',
+      header: 'Actions',
+      align: 'right',
+      hideable: false,
+      cell: (p) => (
+        <div className="flex items-center justify-end gap-1.5">
+          <button
+            type="button"
+            className="row-action inline-flex items-center gap-1"
+            onClick={() => openEdit(p)}
+          >
+            <Edit3 className="h-3 w-3" />
+            Edit
+          </button>
+          {!p.isDefault && (
+            <button
+              type="button"
+              className="row-action danger inline-flex items-center gap-1"
+              onClick={() => setDeleteTarget(p)}
+            >
+              <Trash2 className="h-3 w-3" />
+              Delete
+            </button>
+          )}
+        </div>
+      ),
+    },
+  ];
 
+  return (
+    <StandaloneShell
+      context={shell}
+      activeKey="service-desk-settings"
+      breadcrumbs={[{ label: 'Service Desk', href: '/service-desk' }, { label: 'SLA & Policies' }]}
+      loading={loading}
+      error={error}
+      onRetry={loadData}
+    >
+      <PageHeader
+        eyebrow="Service Level Governance"
+        title="SLA & Escalation Policies"
+        description="Define response and resolution targets by ticket priority, working hours, and regional timezone."
+        actions={
+          <button type="button" className="primary-button" onClick={openCreate}>
+            <Plus className="h-4 w-4" />
+            Create Policy
+          </button>
+        }
+      />
+
+      {toast && (
+        <div className="toast-message mb-4 flex items-center justify-between gap-2" role="status">
+          <span>{toast}</span>
+          <button type="button" className="text-xs underline" onClick={() => setToast('')}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <MetricCard
+          label="Active SLA Policies"
+          value={policies.length}
+          note="Configured support tiers"
+          icon={<Shield className="h-4 w-4" />}
+          tone="primary"
+        />
+        <MetricCard
+          label="Default Policy"
+          value={defaultPolicy?.name || 'None'}
+          note="Applied when no SLA is specified"
+          icon={<Star className="h-4 w-4" />}
+          tone="teal"
+        />
+        <MetricCard
+          label="Default Response SLA"
+          value={defaultPolicy ? `${defaultPolicy.responseMinutes} min` : '—'}
+          note={defaultPolicy ? `${defaultPolicy.resolutionMinutes} min resolution` : 'Set a default policy'}
+          icon={<Clock className="h-4 w-4" />}
+          tone="success"
+        />
+      </div>
+
+      <DataTable
+        data={policies}
+        columns={columns}
+        rowKey={(p) => p.id}
+        loading={loading}
+        error={error}
+        onRetry={loadData}
+        searchPlaceholder="Search SLA policies..."
+        exportFilename="sla-policies"
+        emptyTitle="No SLA policies configured"
+        emptyDescription="Create your first SLA policy to enforce response and resolution timelines."
+        emptyAction={
+          <button type="button" className="primary-button" onClick={openCreate}>
+            <Plus className="h-4 w-4" />
+            Create SLA Policy
+          </button>
+        }
+      />
+
+      {modalOpen && (
+        <div className="modal-backdrop" onClick={() => !submitting && setModalOpen(false)}>
+          <div
+            className="modal-card max-w-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sla-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-border pb-3">
               <div>
-                <label className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5">
-                  Description
-                </label>
-                <textarea
-                  className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                  value={form.description}
-                  onChange={(e) => setForm({ ...form, description: e.target.value })}
-                  rows={3}
-                  placeholder="Optional description of this policy..."
-                />
+                <h2 id="sla-modal-title" className="text-base font-semibold text-foreground">
+                  {editingPolicy ? 'Edit SLA Policy' : 'Create SLA Policy'}
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Configure response targets and priority scope.
+                </p>
               </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setModalOpen(false)}
+                disabled={submitting}
+                aria-label="Close SLA modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="space-y-3">
-                  <label className="flex items-center gap-2 cursor-pointer">
+            {formError && (
+              <div className="mb-4 rounded-md border border-[var(--jt-danger-border)] bg-[var(--jt-danger-bg)] px-3 py-2 text-xs text-[var(--jt-danger-fg)]">
+                {formError}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <FormSection title="Policy Targets">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="sla-name" className="mb-1 block text-xs font-medium text-foreground">
+                      Policy Name *
+                    </label>
+                    <input
+                      id="sla-name"
+                      type="text"
+                      required
+                      placeholder="e.g. Enterprise Priority Support"
+                      className="h-9 w-full rounded-md border border-border bg-card px-3 text-xs text-foreground"
+                      value={form.name}
+                      onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="sla-tz" className="mb-1 block text-xs font-medium text-foreground">
+                      Timezone
+                    </label>
+                    <input
+                      id="sla-tz"
+                      type="text"
+                      className="h-9 w-full rounded-md border border-border bg-card px-3 text-xs text-foreground"
+                      value={form.timezone}
+                      onChange={(e) => setForm({ ...form, timezone: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="sla-resp" className="mb-1 block text-xs font-medium text-foreground">
+                      First Response Target (minutes) *
+                    </label>
+                    <input
+                      id="sla-resp"
+                      type="number"
+                      min={1}
+                      required
+                      className="h-9 w-full rounded-md border border-border bg-card px-3 text-xs text-foreground tabular-nums"
+                      value={form.responseMinutes}
+                      onChange={(e) =>
+                        setForm({ ...form, responseMinutes: parseInt(e.target.value, 10) || 60 })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="sla-res" className="mb-1 block text-xs font-medium text-foreground">
+                      Resolution Target (minutes) *
+                    </label>
+                    <input
+                      id="sla-res"
+                      type="number"
+                      min={1}
+                      required
+                      className="h-9 w-full rounded-md border border-border bg-card px-3 text-xs text-foreground tabular-nums"
+                      value={form.resolutionMinutes}
+                      onChange={(e) =>
+                        setForm({ ...form, resolutionMinutes: parseInt(e.target.value, 10) || 480 })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="sla-desc" className="mb-1 block text-xs font-medium text-foreground">
+                    Description
+                  </label>
+                  <textarea
+                    id="sla-desc"
+                    rows={2}
+                    placeholder="Service level scope and escalation rules..."
+                    className="w-full rounded-md border border-border bg-card px-3 py-2 text-xs text-foreground"
+                    value={form.description}
+                    onChange={(e) => setForm({ ...form, description: e.target.value })}
+                  />
+                </div>
+              </FormSection>
+
+              <FormSection title="Eligibility & Schedule">
+                <div className="space-y-2.5">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
                     <input
                       type="checkbox"
                       checked={form.isDefault}
                       onChange={(e) => setForm({ ...form, isDefault: e.target.checked })}
-                      className="rounded border-jt-border text-jt-teal"
+                      className="h-3.5 w-3.5 accent-[var(--jt-forest)]"
                     />
-                    <span className="text-sm text-jt-text">
-                      Set as default policy for new tickets
-                    </span>
+                    Set as default SLA policy for new tickets
                   </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
                     <input
                       type="checkbox"
                       checked={form.businessHoursOnly}
                       onChange={(e) => setForm({ ...form, businessHoursOnly: e.target.checked })}
-                      className="rounded border-jt-border text-jt-teal"
+                      className="h-3.5 w-3.5 accent-[var(--jt-forest)]"
                     />
-                    <span className="text-sm text-jt-text">
-                      Business hours only (exclude nights/weekends)
-                    </span>
+                    Count business hours only (exclude nights & weekends)
                   </label>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5">
+                <div className="pt-1">
+                  <div className="mb-1.5 text-xs font-medium text-foreground">
                     Applies to Priorities
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    {priorityOptions.map((p) => (
-                      <label key={p} className="cursor-pointer flex items-center gap-2">
+                  </div>
+                  <div className="flex flex-wrap gap-3">
+                    {PRIORITY_OPTIONS.map((p) => (
+                      <label key={p} className="flex cursor-pointer items-center gap-1.5 text-xs capitalize text-foreground">
                         <input
                           type="checkbox"
                           checked={form.appliesToPriorities.includes(p)}
@@ -270,119 +463,46 @@ export default function ServiceDeskSettingsPage() {
                               ...form,
                               appliesToPriorities: e.target.checked
                                 ? [...form.appliesToPriorities, p]
-                                : form.appliesToPriorities.filter((x: string) => x !== p),
+                                : form.appliesToPriorities.filter((x) => x !== p),
                             })
                           }
-                          className="rounded border-jt-border text-jt-teal"
+                          className="h-3.5 w-3.5 accent-[var(--jt-forest)]"
                         />
-                        <span className="text-sm capitalize text-jt-text">{p}</span>
+                        {p}
                       </label>
                     ))}
                   </div>
                 </div>
-              </div>
+              </FormSection>
 
-              <div className="flex gap-3 pt-6 border-t border-jt-border/50">
-                <button type="button" className="button-secondary flex-1" onClick={resetForm}>
-                  <X size={14} /> Cancel
+              <div className="flex justify-end gap-2 border-t border-border pt-4">
+                <button
+                  type="button"
+                  className="button-secondary"
+                  onClick={() => setModalOpen(false)}
+                  disabled={submitting}
+                >
+                  Cancel
                 </button>
-                <button type="submit" className="primary-button flex-1" disabled={submitting}>
-                  {submitting ? 'Saving...' : editingPolicy ? 'Update Policy' : 'Create Policy'}
+                <button type="submit" className="primary-button" disabled={submitting}>
+                  {submitting ? 'Saving...' : editingPolicy ? 'Save Policy' : 'Create Policy'}
                 </button>
               </div>
             </form>
           </div>
-        </section>
+        </div>
       )}
 
-      {loading ? (
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-          <div className="p-8 flex items-center justify-center">
-            <p className="text-sm text-jt-muted">Loading policies...</p>
-          </div>
-        </section>
-      ) : policies.length === 0 ? (
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-          <div className="p-10 flex flex-col items-center justify-center text-center">
-            <p className="text-sm text-jt-muted mb-6">No SLA policies configured yet.</p>
-            <button className="primary-button" onClick={openCreate}>
-              <Plus size={14} /> Create Your First Policy
-            </button>
-          </div>
-        </section>
-      ) : (
-        <section className="space-y-4">
-          {policies.map((policy) => (
-            <div
-              key={policy.id}
-              className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm hover:shadow-md transition-shadow group"
-            >
-              <div className="p-6 border-b border-jt-border/50">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <h3 className="text-lg font-semibold text-jt-text">{policy.name}</h3>
-                    {policy.isDefault && (
-                      <span className="px-2 py-0.5 rounded text-xs font-semibold bg-green-100 text-green-700 border border-green-200">
-                        Default
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => openEdit(policy)}
-                      className="row-action text-jt-primary hover:bg-jt-surface/50"
-                    >
-                      <Edit size={14} />
-                    </button>
-                    {!policy.isDefault && (
-                      <button
-                        onClick={() => handleDelete(policy.id)}
-                        className="row-action text-rose-600 hover:bg-rose-50"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-              <div className="p-6">
-                <p className="text-sm text-jt-muted mb-4 truncate">
-                  {policy.description || 'No description'}
-                </p>
-                <div className="flex flex-wrap gap-4 text-sm">
-                  <span className="text-jt-muted">
-                    Response:{' '}
-                    <span className="font-medium text-jt-text">{policy.responseMinutes} min</span>
-                  </span>
-                  <span className="text-jt-muted">
-                    Resolution:{' '}
-                    <span className="font-medium text-jt-text">{policy.resolutionMinutes} min</span>
-                  </span>
-                  <span className="text-jt-muted">
-                    Hours:{' '}
-                    <span className="font-medium text-jt-text">
-                      {policy.businessHoursOnly ? 'Business only' : '24/7'}
-                    </span>
-                  </span>
-                  <span className="text-jt-muted">
-                    Timezone: <span className="font-medium text-jt-text">{policy.timezone}</span>
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-2 mt-4">
-                  {policy.appliesToPriorities?.map((p: string) => (
-                    <span
-                      key={p}
-                      className="px-2 py-1 rounded text-xs font-semibold border bg-blue-100 text-blue-700 border-blue-200 capitalize"
-                    >
-                      {p}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
-          ))}
-        </section>
-      )}
-    </div>
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete SLA Policy"
+        description={`Delete "${deleteTarget?.name}"? Existing tickets already assigned will retain their timestamps, but new tickets cannot use this policy.`}
+        confirmLabel="Delete Policy"
+        destructive
+        busy={deleting}
+        onConfirm={handleConfirmDelete}
+        onClose={() => setDeleteTarget(null)}
+      />
+    </StandaloneShell>
   );
 }

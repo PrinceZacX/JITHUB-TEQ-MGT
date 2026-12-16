@@ -1,300 +1,482 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, Percent, Plus, Star, X } from 'lucide-react';
 import {
   createTaxRate,
+  getShellContext,
   listTaxRates,
   updateTaxRate as updateTaxRateAction,
 } from '@/app/actions/finance';
-import { Plus } from 'lucide-react';
+import { PageHeader, type ErpShellContext } from '@/components/erp/ErpShell';
+import { StandaloneShell } from '@/components/erp/StandaloneShell';
+import { MetricCard } from '@/components/erp/MetricCard';
+import { StatusBadge } from '@/components/erp/StatusBadge';
+import { DataTable, type DataColumn } from '@/components/erp/DataTable';
+import { FormSection } from '@/components/erp/WorkflowWidgets';
 
 type TaxRate = {
   id: string;
   name: string;
   rate: number | string;
   type: string;
-  status?: string;
   isDefault?: boolean;
+  isActive?: boolean;
   effectiveFrom?: string | null;
   effectiveTo?: string | null;
   description?: string | null;
 };
 
 export default function TaxRatesPage() {
+  const [shell, setShell] = useState<ErpShellContext | null>(null);
   const [taxRates, setTaxRates] = useState<TaxRate[]>([]);
   const [loading, setLoading] = useState(true);
-  const [openForm, setOpenForm] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [typeFilter, setTypeFilter] = useState('all');
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [toast, setToast] = useState('');
+
   const [form, setForm] = useState({
     name: '',
     rate: '',
     type: 'vat',
     isDefault: false,
     isActive: true,
-    effectiveFrom: '',
+    effectiveFrom: new Date().toISOString().slice(0, 10),
     effectiveTo: '',
     description: '',
   });
 
-  async function loadData() {
+  const loadData = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      const rows = await listTaxRates();
-      setTaxRates(rows);
-    } catch {
-      setTaxRates([]);
+      const [ctx, rows] = await Promise.all([getShellContext(), listTaxRates()]);
+      setShell(ctx);
+      setTaxRates(rows as TaxRate[]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load tax configuration.');
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(''), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
-    setLoading(true);
-    setError('');
+    setSaving(true);
+    setFormError('');
     try {
-      await createTaxRate(form);
-      setOpenForm(false);
+      await createTaxRate({
+        name: form.name,
+        rate: form.rate,
+        type: form.type,
+        isDefault: form.isDefault,
+        isActive: form.isActive,
+        effectiveFrom: form.effectiveFrom,
+        effectiveTo: form.effectiveTo || undefined,
+        description: form.description || undefined,
+      });
+      setModalOpen(false);
       setForm({
         name: '',
         rate: '',
         type: 'vat',
         isDefault: false,
         isActive: true,
-        effectiveFrom: '',
+        effectiveFrom: new Date().toISOString().slice(0, 10),
         effectiveTo: '',
         description: '',
       });
+      setToast('Tax rate created.');
       await loadData();
-    } catch (cause: any) {
-      setError(cause.message || 'Failed to create tax rate');
+    } catch (cause) {
+      setFormError(cause instanceof Error ? cause.message : 'Failed to create tax rate.');
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   }
 
-  async function toggleTaxRate(id: string, updates: { status?: string; isDefault?: boolean }) {
-    setLoading(true);
-    setError('');
+  async function toggleTaxRate(
+    id: string,
+    updates: { isActive?: boolean; isDefault?: boolean },
+  ) {
+    setError(null);
     try {
       await updateTaxRateAction({ id, ...updates });
+      setToast('Tax configuration updated.');
       await loadData();
-    } catch (cause: any) {
-      setError(cause.message || 'Could not update tax rate');
-    } finally {
-      setLoading(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update tax rate.');
     }
   }
 
-  return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+  const filteredRates = useMemo(() => {
+    if (typeFilter === 'all') return taxRates;
+    return taxRates.filter((tr) => tr.type === typeFilter);
+  }, [taxRates, typeFilter]);
+
+  const activeCount = taxRates.filter((t) => t.isActive !== false).length;
+  const defaultRate = taxRates.find((t) => t.isDefault);
+
+  const columns: DataColumn<TaxRate>[] = [
+    {
+      id: 'name',
+      header: 'Tax Name',
+      sortable: true,
+      sortValue: (t) => t.name,
+      csvValue: (t) => t.name,
+      cell: (t) => (
         <div>
-          <h1 className="text-2xl font-bold text-jt-text">Tax Rates</h1>
-          <p className="text-jt-muted text-sm">Manage tax rates for your business</p>
+          <div className="flex items-center gap-2 font-medium text-foreground">
+            <span>{t.name}</span>
+            {t.isDefault && (
+              <span className="inline-flex items-center gap-1 rounded border border-[var(--jt-info-border)] bg-[var(--jt-info-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--jt-info-fg)]">
+                <Star className="h-2.5 w-2.5" />
+                Default
+              </span>
+            )}
+          </div>
+          {t.description && (
+            <div className="text-[11px] text-muted-foreground">{t.description}</div>
+          )}
         </div>
-        <button className="primary-button" onClick={() => setOpenForm(true)}>
-          <Plus size={14} /> Add Tax Rate
-        </button>
+      ),
+    },
+    {
+      id: 'rate',
+      header: 'Rate',
+      align: 'right',
+      sortable: true,
+      sortValue: (t) => Number(t.rate),
+      csvValue: (t) => `${Number(t.rate)}%`,
+      cell: (t) => <span className="tabular-nums font-semibold text-foreground">{Number(t.rate)}%</span>,
+    },
+    {
+      id: 'type',
+      header: 'Category',
+      sortable: true,
+      sortValue: (t) => t.type,
+      csvValue: (t) => t.type.toUpperCase(),
+      cell: (t) => <span className="uppercase text-xs font-medium text-muted-foreground">{t.type}</span>,
+    },
+    {
+      id: 'effective',
+      header: 'Effective Window',
+      csvValue: (t) => `${t.effectiveFrom || '—'} to ${t.effectiveTo || 'Open'}`,
+      cell: (t) => (
+        <span className="tabular-nums text-xs text-muted-foreground">
+          {t.effectiveFrom || '—'} {t.effectiveTo ? `→ ${t.effectiveTo}` : '→ Ongoing'}
+        </span>
+      ),
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      sortable: true,
+      sortValue: (t) => (t.isActive !== false ? 'active' : 'inactive'),
+      csvValue: (t) => (t.isActive !== false ? 'active' : 'inactive'),
+      cell: (t) => <StatusBadge status={t.isActive !== false ? 'active' : 'inactive'} />,
+    },
+    {
+      id: 'actions',
+      header: 'Actions',
+      align: 'right',
+      hideable: false,
+      cell: (t) => {
+        const active = t.isActive !== false;
+        return (
+          <div className="flex items-center justify-end gap-1.5">
+            <button
+              type="button"
+              className="row-action"
+              onClick={() => toggleTaxRate(t.id, { isActive: !active })}
+            >
+              {active ? 'Deactivate' : 'Activate'}
+            </button>
+            <button
+              type="button"
+              className="row-action"
+              onClick={() => toggleTaxRate(t.id, { isDefault: !t.isDefault })}
+            >
+              {t.isDefault ? 'Unset Default' : 'Set Default'}
+            </button>
+          </div>
+        );
+      },
+    },
+  ];
+
+  return (
+    <StandaloneShell
+      context={shell}
+      activeKey="tax-rates"
+      breadcrumbs={[{ label: 'Finance' }, { label: 'Tax Rates' }]}
+      loading={loading}
+      error={error}
+      onRetry={loadData}
+    >
+      <PageHeader
+        eyebrow="Finance Configuration"
+        title="Tax Rates & Fiscal Rules"
+        description="Configure VAT, withholding, and excise rates with effective dates and default invoice assignment."
+        actions={
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => {
+              setFormError('');
+              setModalOpen(true);
+            }}
+          >
+            <Plus className="h-4 w-4" />
+            Add Tax Rate
+          </button>
+        }
+      />
+
+      {toast && (
+        <div className="toast-message mb-4 flex items-center justify-between gap-2" role="status">
+          <span>{toast}</span>
+          <button type="button" className="text-xs underline" onClick={() => setToast('')}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <MetricCard
+          label="Configured Rules"
+          value={taxRates.length}
+          note="Across VAT, withholding & excise"
+          icon={<Percent className="h-4 w-4" />}
+          tone="primary"
+        />
+        <MetricCard
+          label="Active Rates"
+          value={activeCount}
+          note="Selectable on transactions"
+          icon={<CheckCircle2 className="h-4 w-4" />}
+          tone="success"
+        />
+        <MetricCard
+          label="Default Rate"
+          value={defaultRate ? `${Number(defaultRate.rate)}%` : 'None'}
+          note={defaultRate ? defaultRate.name : 'Assign a default rate'}
+          icon={<Star className="h-4 w-4" />}
+          tone="teal"
+        />
       </div>
 
-      {openForm && (
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-          <div className="p-6 border-b border-jt-border/50">
-            <h3 className="text-lg font-semibold text-jt-text">Create Tax Rate</h3>
-          </div>
-          <div className="p-6">
-            <form onSubmit={handleSubmit} className="space-y-5">
-              {error && (
-                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
-                  {error}
+      <DataTable
+        data={filteredRates}
+        columns={columns}
+        rowKey={(t) => t.id}
+        loading={loading}
+        error={error}
+        onRetry={loadData}
+        searchPlaceholder="Search tax rates by name, category, or rate..."
+        searchPredicate={(t, q) =>
+          [t.name, t.type, t.description, String(t.rate)]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+            .includes(q)
+        }
+        filters={[
+          {
+            id: 'type',
+            label: 'Filter by tax type',
+            value: typeFilter,
+            onChange: setTypeFilter,
+            options: [
+              { label: 'All tax types', value: 'all' },
+              { label: 'VAT', value: 'vat' },
+              { label: 'Withholding', value: 'withholding' },
+              { label: 'Excise', value: 'excise' },
+              { label: 'Other', value: 'other' },
+            ],
+          },
+        ]}
+        exportFilename="tax-rates"
+        emptyTitle="No tax rates configured"
+        emptyDescription="Add statutory VAT, withholding, or excise tax rules for your invoices and purchase orders."
+        emptyAction={
+          <button type="button" className="primary-button" onClick={() => setModalOpen(true)}>
+            <Plus className="h-4 w-4" />
+            Add Tax Rate
+          </button>
+        }
+      />
+
+      {modalOpen && (
+        <div className="modal-backdrop" onClick={() => !saving && setModalOpen(false)}>
+          <div
+            className="modal-card max-w-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="tax-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-border pb-3">
+              <div>
+                <h2 id="tax-modal-title" className="text-base font-semibold text-foreground">
+                  Create Tax Rate
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Define a new fiscal rate and effective period for {shell?.activeBusiness?.name}.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setModalOpen(false)}
+                disabled={saving}
+                aria-label="Close tax modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {formError && (
+              <div className="mb-4 rounded-md border border-[var(--jt-danger-border)] bg-[var(--jt-danger-bg)] px-3 py-2 text-xs text-[var(--jt-danger-fg)]">
+                {formError}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <FormSection title="Rate Definition">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="tax-name" className="mb-1 block text-xs font-medium text-foreground">
+                      Tax Name *
+                    </label>
+                    <input
+                      id="tax-name"
+                      type="text"
+                      placeholder="e.g. Standard VAT 18%"
+                      className="h-9 w-full rounded-md border border-border bg-card px-3 text-xs text-foreground"
+                      value={form.name}
+                      onChange={(e) => setForm({ ...form, name: e.target.value })}
+                      required
+                      minLength={2}
+                      maxLength={160}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="tax-rate" className="mb-1 block text-xs font-medium text-foreground">
+                      Rate (%) *
+                    </label>
+                    <input
+                      id="tax-rate"
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.01"
+                      className="h-9 w-full rounded-md border border-border bg-card px-3 text-xs text-foreground tabular-nums"
+                      value={form.rate}
+                      onChange={(e) => setForm({ ...form, rate: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="tax-type" className="mb-1 block text-xs font-medium text-foreground">
+                      Tax Type *
+                    </label>
+                    <select
+                      id="tax-type"
+                      className="h-9 w-full rounded-md border border-border bg-card px-2.5 text-xs text-foreground"
+                      value={form.type}
+                      onChange={(e) => setForm({ ...form, type: e.target.value })}
+                      required
+                    >
+                      <option value="vat">VAT</option>
+                      <option value="withholding">Withholding</option>
+                      <option value="excise">Excise</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="tax-from" className="mb-1 block text-xs font-medium text-foreground">
+                      Effective From *
+                    </label>
+                    <input
+                      id="tax-from"
+                      type="date"
+                      className="h-9 w-full rounded-md border border-border bg-card px-2.5 text-xs text-foreground"
+                      value={form.effectiveFrom}
+                      onChange={(e) => setForm({ ...form, effectiveFrom: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="tax-to" className="mb-1 block text-xs font-medium text-foreground">
+                      Effective To (optional)
+                    </label>
+                    <input
+                      id="tax-to"
+                      type="date"
+                      className="h-9 w-full rounded-md border border-border bg-card px-2.5 text-xs text-foreground"
+                      value={form.effectiveTo}
+                      onChange={(e) => setForm({ ...form, effectiveTo: e.target.value })}
+                    />
+                  </div>
+                  <div className="flex items-end pb-1.5">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={form.isDefault}
+                        onChange={(e) => setForm({ ...form, isDefault: e.target.checked })}
+                        className="h-3.5 w-3.5 accent-[var(--jt-forest)]"
+                      />
+                      Set as default business tax rate
+                    </label>
+                  </div>
                 </div>
-              )}
-              <div className="grid gap-4 md:grid-cols-2">
                 <div>
-                  <label
-                    htmlFor="name"
-                    className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5"
-                  >
-                    Name
-                  </label>
-                  <input
-                    id="name"
-                    name="name"
-                    type="text"
-                    className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                    defaultValue={form.name}
-                    required
-                    minLength={2}
-                    maxLength={160}
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="rate"
-                    className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5"
-                  >
-                    Rate (%)
-                  </label>
-                  <input
-                    id="rate"
-                    name="rate"
-                    type="number"
-                    className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                    defaultValue={form.rate}
-                    required
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="type"
-                    className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5"
-                  >
-                    Type
-                  </label>
-                  <select
-                    id="type"
-                    name="type"
-                    className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                    defaultValue={form.type}
-                    required
-                  >
-                    <option value="vat">VAT</option>
-                    <option value="withholding">Withholding</option>
-                    <option value="excise">Excise</option>
-                    <option value="other">Other</option>
-                  </select>
-                </div>
-                <div className="md:col-span-2">
-                  <label
-                    htmlFor="description"
-                    className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5"
-                  >
+                  <label htmlFor="tax-desc" className="mb-1 block text-xs font-medium text-foreground">
                     Description
                   </label>
                   <textarea
-                    id="description"
-                    name="description"
-                    className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                    defaultValue={form.description}
-                    rows={3}
-                    placeholder="Optional description of this tax rate..."
+                    id="tax-desc"
+                    rows={2}
+                    placeholder="Statutory reference or applicability notes..."
+                    className="w-full rounded-md border border-border bg-card px-3 py-2 text-xs text-foreground"
+                    value={form.description}
+                    onChange={(e) => setForm({ ...form, description: e.target.value })}
                   />
                 </div>
-              </div>
-              <div className="flex gap-3 pt-4">
+              </FormSection>
+
+              <div className="flex justify-end gap-2 border-t border-border pt-4">
                 <button
                   type="button"
-                  className="button-secondary flex-1"
-                  onClick={() => setOpenForm(false)}
+                  className="button-secondary"
+                  onClick={() => setModalOpen(false)}
+                  disabled={saving}
                 >
                   Cancel
                 </button>
-                <button type="submit" className="primary-button flex-1" disabled={loading}>
-                  {loading ? 'Creating...' : 'Create Tax Rate'}
+                <button type="submit" className="primary-button" disabled={saving}>
+                  {saving ? 'Creating...' : 'Create Tax Rate'}
                 </button>
               </div>
             </form>
           </div>
-        </section>
+        </div>
       )}
-
-      {loading && taxRates.length === 0 ? (
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-          <div className="p-8 flex items-center justify-center">
-            <p className="text-sm text-jt-muted">Loading tax rates…</p>
-          </div>
-        </section>
-      ) : taxRates.length === 0 ? (
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-          <div className="p-8 flex flex-col items-center justify-center text-center">
-            <p className="text-sm text-jt-muted mb-4">No tax rates configured yet.</p>
-            <button className="primary-button mt-4" onClick={() => setOpenForm(true)}>
-              <Plus size={14} /> Add Tax Rate
-            </button>
-          </div>
-        </section>
-      ) : (
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left">
-              <thead>
-                <tr className="border-b border-jt-border/50 bg-jt-surface/50 sticky top-0 z-10">
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Name
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Rate
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Type
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Status
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Effective From
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Effective To
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider text-right">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-jt-border/50">
-                {taxRates.map((tr: TaxRate) => (
-                  <tr key={tr.id} className="hover:bg-jt-surface/50 transition-colors group">
-                    <td className="px-4 py-3 text-sm text-jt-text truncate block">{tr.name}</td>
-                    <td className="px-4 py-3 text-sm text-jt-text">{tr.rate}%</td>
-                    <td className="px-4 py-3 text-sm text-jt-text">{tr.type}</td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-xs font-semibold border inline-block ${
-                          tr.status === 'active'
-                            ? 'bg-green-100 text-green-700 border-green-200'
-                            : 'bg-slate-100 text-slate-700 border-slate-200'
-                        }`}
-                      >
-                        {tr.status || 'active'}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-sm text-jt-muted">{tr.effectiveFrom || '-'}</td>
-                    <td className="px-4 py-3 text-sm text-jt-muted">{tr.effectiveTo || '-'}</td>
-                    <td className="px-4 py-3 text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        <button
-                          onClick={() =>
-                            toggleTaxRate(tr.id, {
-                              status: tr.status === 'active' ? 'inactive' : 'active',
-                            })
-                          }
-                          className="row-action text-jt-primary hover:bg-jt-surface/50"
-                          title={tr.status === 'active' ? 'Deactivate' : 'Activate'}
-                        >
-                          {tr.status === 'active' ? 'Deactivate' : 'Activate'}
-                        </button>
-                        <button
-                          onClick={() => toggleTaxRate(tr.id, { isDefault: !tr.isDefault })}
-                          className="row-action text-jt-primary hover:bg-jt-surface/50"
-                          title={tr.isDefault ? 'Revoke Default' : 'Set Default'}
-                        >
-                          {tr.isDefault ? 'Revoke Default' : 'Set Default'}
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-    </div>
+    </StandaloneShell>
   );
 }

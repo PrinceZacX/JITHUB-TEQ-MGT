@@ -3,10 +3,10 @@
 import * as React from 'react';
 import { cn } from '@/lib/utils';
 
-interface SwitchProps extends React.InputHTMLAttributes<HTMLInputElement> {}
+type SwitchProps = React.InputHTMLAttributes<HTMLInputElement>;
 
 const Switch = React.forwardRef<HTMLInputElement, SwitchProps>(
-  ({ className, checked, ...props }, ref) => {
+  ({ className, checked: _checked, ...props }, ref) => {
     return (
       <label className={cn('flex items-center cursor-pointer select-none', className)}>:
         <input

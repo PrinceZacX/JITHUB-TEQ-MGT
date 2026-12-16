@@ -1,70 +1,102 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { Plus, Search, Filter, ChevronDown, MoreHorizontal } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { MessageSquare, Plus, Send, X } from 'lucide-react';
 import {
-  listClientServiceTickets,
-  createClientServiceTicket,
   addClientServiceTicketComment,
+  createClientServiceTicket,
   getClientServiceTicket,
+  listClientServiceTickets,
 } from '@/app/actions/service-desk';
+import { PortalShell } from '@/components/erp/PortalShell';
+import { PageHeader } from '@/components/erp/ErpShell';
+import { StatusBadge } from '@/components/erp/StatusBadge';
+import { DataTable, type DataColumn } from '@/components/erp/DataTable';
+import { FormSection } from '@/components/erp/WorkflowWidgets';
 
 type Priority = 'low' | 'normal' | 'high' | 'critical' | 'urgent';
 
 export default function ClientPortalTicketsPage() {
   const [tickets, setTickets] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filters, setFilters] = useState({ status: '', search: '' });
+  const [error, setError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [toast, setToast] = useState('');
+
   const [openTicket, setOpenTicket] = useState<any | null>(null);
   const [commentText, setCommentText] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
   const [showNewTicket, setShowNewTicket] = useState(false);
+  const [formError, setFormError] = useState('');
   const [newTicketForm, setNewTicketForm] = useState<{
     title: string;
     description: string;
     priority: Priority;
   }>({ title: '', description: '', priority: 'normal' });
 
-  async function loadData() {
+  const openTicketDetails = useCallback(async (ticketId: string) => {
+    try {
+      const data = await getClientServiceTicket(ticketId);
+      setOpenTicket(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load request details.');
+    }
+  }, []);
+
+  const loadData = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const ticketsData = await listClientServiceTickets({ limit: 100 });
       setTickets(ticketsData);
     } catch (err) {
-      console.error('Failed to load tickets:', err);
+      setError(err instanceof Error ? err.message : 'Failed to load service requests.');
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
 
-  const filteredTickets = tickets.filter((t) => {
-    if (filters.status && t.status !== filters.status) return false;
-    if (filters.search) {
-      const search = filters.search.toLowerCase();
-      if (!t.title.toLowerCase().includes(search)) return false;
-    }
-    return true;
-  });
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const ticketId = params.get('ticket');
+    if (params.get('new') === '1') setShowNewTicket(true);
+    if (ticketId) openTicketDetails(ticketId);
+  }, [openTicketDetails]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(''), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const filteredTickets = useMemo(() => {
+    if (statusFilter === 'all') return tickets;
+    return tickets.filter((t) => t.status === statusFilter);
+  }, [tickets, statusFilter]);
 
   async function handleCreateTicket(e: React.FormEvent) {
     e.preventDefault();
     if (!newTicketForm.title.trim()) return;
+    setSubmitting(true);
+    setFormError('');
     try {
-      setSubmitting(true);
       await createClientServiceTicket({
-        title: newTicketForm.title,
-        description: newTicketForm.description,
+        title: newTicketForm.title.trim(),
+        description: newTicketForm.description.trim(),
         priority: newTicketForm.priority,
       });
       setShowNewTicket(false);
       setNewTicketForm({ title: '', description: '', priority: 'normal' });
+      setToast('Service request submitted.');
       await loadData();
-    } catch (err: any) {
-      alert(err.message || 'Failed to create ticket');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to submit request.');
     } finally {
       setSubmitting(false);
     }
@@ -72,471 +104,340 @@ export default function ClientPortalTicketsPage() {
 
   async function handleAddComment(ticketId: string) {
     if (!commentText.trim()) return;
+    setSubmitting(true);
     try {
-      setSubmitting(true);
       await addClientServiceTicketComment({ ticketId, body: commentText });
       setCommentText('');
-      if (openTicket?.ticket?.id === ticketId) {
-        const ticket = await getClientServiceTicket(ticketId);
-        setOpenTicket(ticket);
-      }
-    } catch (err: any) {
-      alert(err.message || 'Failed to add comment');
+      await openTicketDetails(ticketId);
+      setToast('Reply posted.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to post reply.');
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function openTicketDetails(ticket: any) {
-    try {
-      const data = await getClientServiceTicket(ticket.id);
-      setOpenTicket(data);
-    } catch (err) {
-      console.error('Failed to load ticket details:', err);
-    }
-  }
-
-  const statusOptions = ['open', 'in_progress', 'on_hold', 'resolved', 'closed', 'cancelled'];
+  const columns: DataColumn<any>[] = [
+    {
+      id: 'title',
+      header: 'Request Subject',
+      sortable: true,
+      sortValue: (t) => t.title,
+      csvValue: (t) => t.title,
+      cell: (t) => (
+        <button
+          type="button"
+          onClick={() => openTicketDetails(t.id)}
+          className="text-left font-medium text-foreground hover:text-[var(--jt-teal-dark)] hover:underline dark:hover:text-[var(--jt-teal)]"
+        >
+          {t.title}
+        </button>
+      ),
+    },
+    {
+      id: 'priority',
+      header: 'Priority',
+      sortable: true,
+      sortValue: (t) => t.priority,
+      csvValue: (t) => t.priority,
+      cell: (t) => <StatusBadge status={t.priority} />,
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      sortable: true,
+      sortValue: (t) => t.status,
+      csvValue: (t) => t.status,
+      cell: (t) => <StatusBadge status={t.status} />,
+    },
+    {
+      id: 'createdAt',
+      header: 'Submitted',
+      sortable: true,
+      sortValue: (t) => String(t.createdAt),
+      csvValue: (t) => new Date(t.createdAt).toISOString().slice(0, 10),
+      cell: (t) => (
+        <span className="tabular-nums text-xs text-muted-foreground">
+          {new Date(t.createdAt).toLocaleDateString()}
+        </span>
+      ),
+    },
+    {
+      id: 'updatedAt',
+      header: 'Last Updated',
+      sortable: true,
+      sortValue: (t) => String(t.updatedAt),
+      csvValue: (t) => new Date(t.updatedAt).toISOString().slice(0, 10),
+      cell: (t) => (
+        <span className="tabular-nums text-xs text-muted-foreground">
+          {new Date(t.updatedAt).toLocaleDateString()}
+        </span>
+      ),
+    },
+    {
+      id: 'actions',
+      header: 'Actions',
+      align: 'right',
+      hideable: false,
+      cell: (t) => (
+        <button type="button" className="row-action" onClick={() => openTicketDetails(t.id)}>
+          Open Thread
+        </button>
+      ),
+    },
+  ];
 
   return (
-    <div className="space-y-6">
-      <header className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-center">
-        <div className="flex-1">
-          <h1 className="text-2xl md:text-[34px] font-bold text-jt-text">
-            Service Requests
-          </h1>
-          <p className="text-jt-muted text-sm">Track and manage your support requests</p>
+    <PortalShell activeTab="tickets">
+      <PageHeader
+        eyebrow="Client Support"
+        title="Service Requests"
+        description="Submit new inquiries, attach clarifications, and follow live ticket updates."
+        actions={
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => {
+              setFormError('');
+              setShowNewTicket(true);
+            }}
+          >
+            <Plus className="h-4 w-4" />
+            New Request
+          </button>
+        }
+      />
+
+      {toast && (
+        <div className="toast-message mb-4 flex items-center justify-between gap-2" role="status">
+          <span>{toast}</span>
+          <button type="button" className="text-xs underline" onClick={() => setToast('')}>
+            Dismiss
+          </button>
         </div>
-        <button
-          className="primary-button px-4 py-2.5 text-sm font-medium min-h-[44px] min-w-[44px]"
-          onClick={() => setShowNewTicket(true)}
-        >
-          <Plus size={14} /> New Request
-        </button>
-      </header>
+      )}
+
+      <DataTable
+        data={filteredTickets}
+        columns={columns}
+        rowKey={(t) => t.id}
+        loading={loading}
+        error={error}
+        onRetry={loadData}
+        searchPlaceholder="Search your requests..."
+        filters={[
+          {
+            id: 'status',
+            label: 'Filter by status',
+            value: statusFilter,
+            onChange: setStatusFilter,
+            options: [
+              { label: 'All statuses', value: 'all' },
+              { label: 'Open', value: 'open' },
+              { label: 'In Progress', value: 'in_progress' },
+              { label: 'On Hold', value: 'on_hold' },
+              { label: 'Resolved', value: 'resolved' },
+              { label: 'Closed', value: 'closed' },
+            ],
+          },
+        ]}
+        emptyTitle="No service requests found"
+        emptyDescription="Submit a request to get help from your service desk team."
+        emptyAction={
+          <button type="button" className="primary-button" onClick={() => setShowNewTicket(true)}>
+            <Plus className="h-4 w-4" />
+            Create Request
+          </button>
+        }
+      />
 
       {showNewTicket && (
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-          <div className="p-6 border-b border-jt-border/50">
-            <h3 className="text-lg font-semibold text-jt-text">Create New Service Request</h3>
-          </div>
-          <div className="p-6">
-            <form onSubmit={handleCreateTicket} className="space-y-5">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="modal-backdrop" onClick={() => !submitting && setShowNewTicket(false)}>
+          <div
+            className="modal-card max-w-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="portal-new-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-border pb-3">
+              <h2 id="portal-new-title" className="text-base font-semibold text-foreground">
+                Submit Service Request
+              </h2>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setShowNewTicket(false)}
+                disabled={submitting}
+                aria-label="Close new request modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {formError && (
+              <div className="mb-4 rounded-md border border-[var(--jt-danger-border)] bg-[var(--jt-danger-bg)] px-3 py-2 text-xs text-[var(--jt-danger-fg)]">
+                {formError}
+              </div>
+            )}
+
+            <form onSubmit={handleCreateTicket} className="space-y-4">
+              <FormSection title="Request Details">
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="sm:col-span-2">
+                    <label htmlFor="pt-title" className="mb-1 block text-xs font-medium text-foreground">
+                      Subject *
+                    </label>
+                    <input
+                      id="pt-title"
+                      type="text"
+                      required
+                      placeholder="Brief summary of your issue"
+                      className="h-9 w-full rounded-md border border-border bg-card px-3 text-xs text-foreground"
+                      value={newTicketForm.title}
+                      onChange={(e) =>
+                        setNewTicketForm({ ...newTicketForm, title: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="pt-prio" className="mb-1 block text-xs font-medium text-foreground">
+                      Urgency
+                    </label>
+                    <select
+                      id="pt-prio"
+                      className="h-9 w-full rounded-md border border-border bg-card px-2.5 text-xs text-foreground"
+                      value={newTicketForm.priority}
+                      onChange={(e) =>
+                        setNewTicketForm({
+                          ...newTicketForm,
+                          priority: e.target.value as Priority,
+                        })
+                      }
+                    >
+                      <option value="low">Low</option>
+                      <option value="normal">Normal</option>
+                      <option value="high">High</option>
+                      <option value="critical">Critical</option>
+                      <option value="urgent">Urgent</option>
+                    </select>
+                  </div>
+                </div>
                 <div>
-                  <label className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5">
-                    Title
+                  <label htmlFor="pt-desc" className="mb-1 block text-xs font-medium text-foreground">
+                    Details
                   </label>
-                  <input
-                    type="text"
-                    required
-                    className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                    value={newTicketForm.title}
-                    onChange={(e) => setNewTicketForm({ ...newTicketForm, title: e.target.value })}
-                    placeholder="Brief description of your issue"
+                  <textarea
+                    id="pt-desc"
+                    rows={4}
+                    placeholder="Provide any invoice numbers, screenshots, or context..."
+                    className="w-full rounded-md border border-border bg-card px-3 py-2 text-xs text-foreground"
+                    value={newTicketForm.description}
+                    onChange={(e) =>
+                      setNewTicketForm({ ...newTicketForm, description: e.target.value })
+                    }
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5">
-                    Priority
-                  </label>
-                  <select
-                    className="w-full border border-jt-border rounded-lg bg-jt-surface px-3 py-2.5 text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                    value={newTicketForm.priority}
-                    onChange={(e) =>
-                      setNewTicketForm({
-                        ...newTicketForm,
-                        priority: e.target.value as Priority,
-                      })
-                    }
-                  >
-                    <option value="low">Low</option>
-                    <option value="normal">Normal</option>
-                    <option value="high">High</option>
-                    <option value="critical">Critical</option>
-                    <option value="urgent">Urgent</option>
-                  </select>
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5">
-                  Description
-                </label>
-                <textarea
-                  className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                  value={newTicketForm.description}
-                  onChange={(e) =>
-                    setNewTicketForm({
-                      ...newTicketForm,
-                      description: e.target.value,
-                    })
-                  }
-                  rows={4}
-                  placeholder="Detailed description of your issue..."
-                />
-              </div>
-              <div className="flex gap-3 pt-4">
+              </FormSection>
+
+              <div className="flex justify-end gap-2 border-t border-border pt-4">
                 <button
                   type="button"
-                  className="button-secondary flex-1"
+                  className="button-secondary"
                   onClick={() => setShowNewTicket(false)}
+                  disabled={submitting}
                 >
                   Cancel
                 </button>
-                <button type="submit" className="primary-button flex-1" disabled={submitting}>
-                  {submitting ? 'Creating...' : 'Submit Request'}
+                <button type="submit" className="primary-button" disabled={submitting}>
+                  {submitting ? 'Submitting...' : 'Submit Request'}
                 </button>
               </div>
             </form>
           </div>
-        </section>
-      )}
-
-      {/* Filter Toolbar */}
-      <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-        <div className="p-4">
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="relative flex-1 min-w-[220px]">
-              <Search
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-jt-muted"
-                size={16}
-              />
-              <input
-                type="text"
-                placeholder="Search requests..."
-                className="w-full pl-10 pr-4 py-2.5 border border-jt-border rounded-lg bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                value={filters.search}
-                onChange={(e) => setFilters({ ...filters, search: e.target.value })}
-              />
-            </div>
-            <select
-              className="border border-jt-border rounded-lg bg-jt-surface px-3 py-2.5 text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-              value={filters.status}
-              onChange={(e) => setFilters({ ...filters, status: e.target.value })}
-            >
-              <option value="">All Statuses</option>
-              {statusOptions.map((s) => (
-                <option key={s} value={s}>
-                  {s.replace('_', ' ')}
-                </option>
-              ))}
-            </select>
-          </div>
         </div>
-      </section>
-
-      {/* Ticket List */}
-      {loading ? (
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-          <div className="p-8 flex items-center justify-center">
-            <p className="text-sm text-jt-muted">Loading requests...</p>
-          </div>
-        </section>
-      ) : filteredTickets.length === 0 ? (
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-          <div className="p-8 flex flex-col items-center justify-center text-center">
-            <p className="text-sm text-jt-muted mb-4">No service requests found.</p>
-            <button className="primary-button mt-4" onClick={() => setShowNewTicket(true)}>
-              <Plus size={14} /> Create Your First Request
-            </button>
-          </div>
-        </section>
-      ) : (
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm overflow-hidden">
-          {/* Mobile: Card-based list */}
-          <div className="md:hidden space-y-3 p-4">
-            {filteredTickets.map((ticket) => (
-              <div
-                key={ticket.id}
-                className="flex flex-col gap-3 p-4 rounded-xl border border-jt-border bg-jt-surface/50 hover:bg-jt-surface transition-colors group active:scale-[0.98] transition-transform"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <button
-                    onClick={() => openTicketDetails(ticket)}
-                    className="text-sm font-medium text-jt-primary underline underline-offset-4 hover:text-jt-teal-dark focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
-                    aria-label={`View request: ${ticket.title}`}
-                  >
-                    {ticket.title}
-                  </button>
-                  <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold border min-h-[20px] min-w-[20px] ${
-                      ticket.status === 'open'
-                        ? 'bg-blue-100 text-blue-700 border-blue-200'
-                        : ticket.status === 'in_progress'
-                          ? 'bg-amber-100 text-amber-700 border-amber-200'
-                          : ticket.status === 'resolved'
-                            ? 'bg-green-100 text-green-700 border-green-200'
-                            : ticket.status === 'closed'
-                              ? 'bg-slate-100 text-slate-700 border-slate-200'
-                              : ticket.status === 'cancelled'
-                                ? 'bg-rose-100 text-rose-700 border-rose-200'
-                                : 'bg-indigo-100 text-indigo-700 border-indigo-200'
-                    }`}
-                  >
-                    {ticket.status.replace('_', ' ')}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-xs text-jt-muted">
-                  <span>
-                    <span className="font-medium text-jt-text">Priority:</span>{' '}
-                    {ticket.priority.charAt(0).toUpperCase() + ticket.priority.slice(1)}
-                  </span>
-                  <span>
-                    <span className="font-medium text-jt-text">Created:</span>{' '}
-                    {new Date(ticket.createdAt).toLocaleDateString()}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Desktop: Table */}
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left">
-              <thead>
-                <tr className="border-b border-jt-border/50 bg-jt-surface/50 sticky top-0 z-10">
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Request
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Status
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Priority
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Created
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Updated
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider text-right">
-                    Actions
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-jt-border/50">
-                {filteredTickets.map((ticket) => (
-                  <tr key={ticket.id} className="hover:bg-jt-surface/50 transition-colors group">
-                    <td className="px-4 py-3">
-                      <button
-                        onClick={() => openTicketDetails(ticket)}
-                        className="text-sm font-medium text-jt-primary underline underline-offset-4 hover:text-jt-teal-dark truncate block"
-                      >
-                        {ticket.title}
-                      </button>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-xs font-semibold border inline-block ${
-                          ticket.status === 'open'
-                            ? 'bg-blue-100 text-blue-700 border-blue-200'
-                            : ticket.status === 'in_progress'
-                              ? 'bg-amber-100 text-amber-700 border-amber-200'
-                              : ticket.status === 'resolved'
-                                ? 'bg-green-100 text-green-700 border-green-200'
-                                : ticket.status === 'closed'
-                                  ? 'bg-slate-100 text-slate-700 border-slate-200'
-                                  : ticket.status === 'cancelled'
-                                    ? 'bg-rose-100 text-rose-700 border-rose-200'
-                                    : 'bg-indigo-100 text-indigo-700 border-indigo-200'
-                        }`}
-                      >
-                        {ticket.status.replace('_', ' ')}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-xs font-semibold border inline-block ${
-                          ['critical', 'urgent'].includes(ticket.priority)
-                            ? 'bg-rose-100 text-rose-700 border-rose-200'
-                            : ticket.priority === 'high'
-                              ? 'bg-amber-100 text-amber-700 border-amber-200'
-                              : ticket.priority === 'normal'
-                                ? 'bg-blue-100 text-blue-700 border-blue-200'
-                                : 'bg-indigo-100 text-indigo-700 border-indigo-200'
-                        }`}
-                      >
-                        {ticket.priority}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-sm text-jt-muted">
-                      {new Date(ticket.createdAt).toLocaleDateString()}
-                    </td>
-                    <td className="px-4 py-3 text-sm text-jt-muted">
-                      {new Date(ticket.updatedAt).toLocaleDateString()}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        onClick={() => openTicketDetails(ticket)}
-                        className="row-action text-jt-primary hover:bg-jt-surface/50"
-                        title="View"
-                      >
-                        <MoreHorizontal size={16} />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
       )}
 
-      {/* Ticket Detail Modal */}
       {openTicket && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm">
+        <div className="modal-backdrop" onClick={() => !submitting && setOpenTicket(null)}>
           <div
-            className="bg-jt-surface rounded-[var(--jt-radius)] shadow-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto border border-jt-border/50"
+            className="modal-card max-w-2xl"
             role="dialog"
             aria-modal="true"
+            aria-labelledby="portal-ticket-title"
+            onClick={(e) => e.stopPropagation()}
           >
-            <div className="p-6 border-b border-jt-border/50 flex items-center justify-between">
-              <h2 className="text-xl font-bold text-jt-text">
-                {openTicket.ticket?.title || 'Request Details'}
-              </h2>
+            <div className="mb-4 flex items-start justify-between gap-3 border-b border-border pb-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <StatusBadge status={openTicket.ticket?.status || 'open'} />
+                  <StatusBadge status={openTicket.ticket?.priority || 'normal'} />
+                </div>
+                <h2 id="portal-ticket-title" className="mt-1.5 text-lg font-semibold text-foreground">
+                  {openTicket.ticket?.title || 'Request Details'}
+                </h2>
+              </div>
               <button
+                type="button"
+                className="icon-button"
                 onClick={() => setOpenTicket(null)}
-                className="text-jt-muted hover:text-jt-text transition-colors"
+                aria-label="Close request modal"
               >
-                ✕
+                <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="p-6">
-              <div className="grid grid-cols-2 gap-6 mb-6">
-                <div>
-                  <p className="text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Status
-                  </p>
-                  <p className="font-medium">
-                    <span
-                      className={`px-2 py-1 rounded-full text-xs font-semibold border ${
-                        openTicket.ticket?.status === 'open'
-                          ? 'bg-blue-100 text-blue-700 border-blue-200'
-                          : openTicket.ticket?.status === 'in_progress'
-                            ? 'bg-amber-100 text-amber-700 border-amber-200'
-                            : openTicket.ticket?.status === 'resolved'
-                              ? 'bg-green-100 text-green-700 border-green-200'
-                              : openTicket.ticket?.status === 'closed'
-                                ? 'bg-slate-100 text-slate-700 border-slate-200'
-                                : openTicket.ticket?.status === 'cancelled'
-                                  ? 'bg-rose-100 text-rose-700 border-rose-200'
-                                  : 'bg-indigo-100 text-indigo-700 border-indigo-200'
-                      }`}
-                    >
-                      {openTicket.ticket?.status?.replace('_', ' ')}
-                    </span>
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Priority
-                  </p>
-                  <p className="font-medium">
-                    <span
-                      className={`px-2 py-1 rounded-full text-xs font-semibold border ${
-                        ['critical', 'urgent'].includes(openTicket.ticket?.priority)
-                          ? 'bg-rose-100 text-rose-700 border-rose-200'
-                          : openTicket.ticket?.priority === 'high'
-                            ? 'bg-amber-100 text-amber-700 border-amber-200'
-                            : openTicket.ticket?.priority === 'normal'
-                              ? 'bg-blue-100 text-blue-700 border-blue-200'
-                              : 'bg-indigo-100 text-indigo-700 border-indigo-200'
-                      }`}
-                    >
-                      {openTicket.ticket?.priority}
-                    </span>
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Created
-                  </p>
-                  <p className="font-medium text-jt-text">
-                    {new Date(openTicket.ticket?.createdAt).toLocaleString()}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Last Updated
-                  </p>
-                  <p className="font-medium text-jt-text">
-                    {new Date(openTicket.ticket?.updatedAt).toLocaleString()}
-                  </p>
-                </div>
-              </div>
 
-              <div className="mb-6">
-                <p className="text-xs font-semibold text-jt-muted uppercase tracking-wider mb-2">
-                  Description
-                </p>
-                <p className="text-jt-text whitespace-pre-wrap">
-                  {openTicket.ticket?.description || 'No description'}
-                </p>
+            <div className="mb-4">
+              <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Description
               </div>
+              <p className="whitespace-pre-wrap rounded-lg border border-border bg-card p-3 text-xs text-foreground">
+                {openTicket.ticket?.description || 'No description provided.'}
+              </p>
+            </div>
 
-              <div className="mb-6">
-                <p className="text-xs font-semibold text-jt-muted uppercase tracking-wider mb-3">
-                  Conversation
-                </p>
-                <div className="space-y-3 mb-4 max-h-60 overflow-y-auto pr-2">
-                  {openTicket.comments?.map((comment: any) => (
-                    <div
-                      key={comment.id}
-                      className="p-3.5 rounded-lg border border-jt-border bg-jt-surface"
-                    >
-                      <div className="flex items-center justify-between mb-1.5">
-                        <span className="text-xs font-medium text-jt-text">
-                          {comment.authorUserId === openTicket.ticket?.customerId
-                            ? 'You'
-                            : 'Support Team'}
-                        </span>
-                        <span className="text-[10px] text-jt-muted">
-                          {new Date(comment.createdAt).toLocaleString()}
-                        </span>
-                      </div>
-                      <p className="text-sm text-jt-text whitespace-pre-wrap">{comment.body}</p>
-                    </div>
-                  ))}
-                  {openTicket.events?.map((event: any) => (
-                    <div
-                      key={event.id}
-                      className="p-3 rounded-lg border border-blue-100 bg-blue-50"
-                    >
-                      <span className="text-[10px] font-semibold text-blue-700">
-                        {event.eventType.replace('_', ' ')}
+            <div className="space-y-3">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                <MessageSquare className="h-3.5 w-3.5 text-[var(--jt-teal)]" />
+                Conversation
+              </div>
+              <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                {openTicket.comments?.map((c: any) => (
+                  <div key={c.id} className="rounded-lg border border-border bg-card p-3 text-xs">
+                    <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
+                      <span className="font-semibold text-foreground">
+                        {c.authorUserId === openTicket.ticket?.customerId ? 'You' : 'Support Team'}
                       </span>
-                      {event.fromValue && <span className="mx-1 text-jt-muted">→</span>}
-                      {event.toValue && (
-                        <span className="text-[10px] text-blue-700">{event.toValue}</span>
-                      )}
-                      <span className="text-[10px] text-jt-muted ml-1">
-                        {new Date(event.createdAt).toLocaleString()}
+                      <span className="tabular-nums">
+                        {new Date(c.createdAt).toLocaleString()}
                       </span>
                     </div>
-                  ))}
-                </div>
-                <div className="flex gap-2">
-                  <textarea
-                    value={commentText}
-                    onChange={(e) => setCommentText(e.target.value)}
-                    placeholder="Add a reply..."
-                    className="flex-1 border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                    rows={3}
-                  />
-                  <button
-                    onClick={() => openTicket.ticket && handleAddComment(openTicket.ticket.id)}
-                    disabled={submitting || !commentText.trim()}
-                    className="primary-button px-4"
-                  >
-                    {submitting ? 'Posting...' : 'Send Reply'}
-                  </button>
-                </div>
+                    <p className="whitespace-pre-wrap text-foreground">{c.body}</p>
+                  </div>
+                ))}
+              </div>
+              <div className="flex gap-2">
+                <textarea
+                  rows={2}
+                  value={commentText}
+                  onChange={(e) => setCommentText(e.target.value)}
+                  placeholder="Write a reply..."
+                  className="flex-1 rounded-md border border-border bg-card px-3 py-2 text-xs text-foreground"
+                />
+                <button
+                  type="button"
+                  disabled={submitting || !commentText.trim()}
+                  onClick={() => openTicket.ticket && handleAddComment(openTicket.ticket.id)}
+                  className="primary-button self-end"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {submitting ? 'Sending...' : 'Reply'}
+                </button>
               </div>
             </div>
           </div>
         </div>
       )}
-    </div>
+    </PortalShell>
   );
 }

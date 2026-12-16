@@ -1,15 +1,23 @@
-﻿'use client';
+'use client';
 
-import { use, useEffect, useState } from 'react';
-import { Plus, X, AlertCircle, User, ShieldCheck } from 'lucide-react';
+import { use, useCallback, useEffect, useState } from 'react';
+import { Plus, ShieldCheck, UserCheck, UserX, Users, X } from 'lucide-react';
 import {
+  getShellContext,
+  inviteMember,
   listBusinesses,
   listBusinessMembers as listBizMembers,
-  inviteMember,
-  updateMembershipRole,
-  suspendMembership,
   removeMembership,
+  suspendMembership,
+  updateMembershipRole,
 } from '@/app/actions/finance';
+import { PageHeader, type ErpShellContext } from '@/components/erp/ErpShell';
+import { StandaloneShell } from '@/components/erp/StandaloneShell';
+import { MetricCard } from '@/components/erp/MetricCard';
+import { StatusBadge } from '@/components/erp/StatusBadge';
+import { DataTable, type DataColumn } from '@/components/erp/DataTable';
+import { ConfirmDialog } from '@/components/erp/ConfirmDialog';
+import { FormSection } from '@/components/erp/WorkflowWidgets';
 
 type InviteRole =
   | 'owner'
@@ -40,8 +48,17 @@ type Business = {
   country: string | null;
   currency: string | null;
   status: string;
-  createdAt: Date;
 };
+
+const ROLE_OPTIONS: { value: InviteRole; label: string }[] = [
+  { value: 'owner', label: 'Owner (Full Access)' },
+  { value: 'administrator', label: 'Administrator' },
+  { value: 'finance_manager', label: 'Finance Manager' },
+  { value: 'accountant', label: 'Accountant' },
+  { value: 'sales_officer', label: 'Sales Officer' },
+  { value: 'cashier', label: 'Cashier' },
+  { value: 'viewer', label: 'Viewer (Read-Only)' },
+];
 
 export default function BusinessMembersPage({
   params,
@@ -49,40 +66,38 @@ export default function BusinessMembersPage({
   params: Promise<{ id: string }>;
 }) {
   const { id: businessId } = use(params);
+  const [shell, setShell] = useState<ErpShellContext | null>(null);
   const [business, setBusiness] = useState<Business | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
-  const [openInviteForm, setOpenInviteForm] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
-  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  const [toast, setToast] = useState('');
 
-  type InviteForm = {
-    email: string;
-    role: InviteRole;
-  };
-  const [inviteForm, setInviteForm] = useState<InviteForm>({ email: '', role: 'viewer' });
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteForm, setInviteForm] = useState<{ email: string; role: InviteRole }>({
+    email: '',
+    role: 'viewer',
+  });
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
 
-  // Keyboard navigation: Esc closes invite form and confirmation dialog
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        if (confirmRemove) {
-          setConfirmRemove(null);
-        } else if (openInviteForm) {
-          setOpenInviteForm(false);
-        }
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [openInviteForm, confirmRemove]);
+  const [confirmAction, setConfirmAction] = useState<{
+    type: 'suspend' | 'remove';
+    member: Member;
+  } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
-  async function loadData() {
+  const loadData = useCallback(async () => {
+    setLoading(true);
     setError(null);
     try {
-      const businesses = await listBusinesses();
-      const biz = businesses.find((b) => b.id === businessId);
+      const [ctx, bizList, membersData] = await Promise.all([
+        getShellContext(),
+        listBusinesses(),
+        listBizMembers({ businessId }),
+      ]);
+      setShell(ctx);
+      const biz = bizList.find((b) => b.id === businessId);
       if (biz) {
         setBusiness({
           id: biz.id,
@@ -94,10 +109,8 @@ export default function BusinessMembersPage({
           country: biz.country || null,
           currency: biz.currency || null,
           status: biz.status,
-          createdAt: biz.createdAt,
         });
       }
-      const membersData = await listBizMembers({ businessId });
       setMembers(
         membersData.map((m) => ({
           id: m.id,
@@ -109,443 +122,376 @@ export default function BusinessMembersPage({
           userEmail: m.userEmail || null,
         })),
       );
-    } catch (err: any) {
-      setError(err.message || 'Failed to load business members.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load business members.');
+    } finally {
+      setLoading(false);
     }
-  }
+  }, [businessId]);
 
   useEffect(() => {
     loadData();
-  }, [businessId]);
+  }, [loadData]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(''), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   async function handleInviteSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setError(null);
-    setSuccess(null);
+    setFormError('');
     setSubmitting(true);
     try {
       await inviteMember({ businessId, email: inviteForm.email, role: inviteForm.role });
-      setOpenInviteForm(false);
+      setInviteOpen(false);
       setInviteForm({ email: '', role: 'viewer' });
-      setSuccess('Invitation sent successfully.');
+      setToast(`Invitation sent to ${inviteForm.email}.`);
       await loadData();
-    } catch (err: any) {
-      setError(err.message || 'Failed to send invitation.');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to send invitation.');
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function handleUpdateRole(userId: string, newRole: string) {
+  async function handleUpdateRole(userId: string, newRole: InviteRole) {
     setError(null);
     try {
-      await updateMembershipRole({ businessId, userId, role: newRole as InviteRole });
-      setSuccess('Member role updated.');
+      await updateMembershipRole({ businessId, userId, role: newRole });
+      setToast('Member role updated.');
       await loadData();
-    } catch (err: any) {
-      setError(err.message || 'Failed to update member role.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update member role.');
     }
   }
 
-  async function handleSuspend(userId: string) {
-    setError(null);
+  async function handleConfirmMemberAction() {
+    if (!confirmAction || !confirmAction.member.userId) return;
+    setConfirmBusy(true);
     try {
-      await suspendMembership({ businessId, userId });
-      setSuccess('Member suspended.');
+      if (confirmAction.type === 'suspend') {
+        await suspendMembership({ businessId, userId: confirmAction.member.userId });
+        setToast(`Suspended ${confirmAction.member.userName || confirmAction.member.userEmail}.`);
+      } else {
+        await removeMembership({ businessId, userId: confirmAction.member.userId });
+        setToast(`Removed ${confirmAction.member.userName || confirmAction.member.userEmail}.`);
+      }
+      setConfirmAction(null);
       await loadData();
-    } catch (err: any) {
-      setError(err.message || 'Failed to suspend member.');
-    }
-  }
-
-  async function handleRemove(userId: string) {
-    setConfirmRemove(userId);
-  }
-
-  async function handleConfirmRemove() {
-    if (!confirmRemove) return;
-    try {
-      await removeMembership({ businessId, userId: confirmRemove });
-      setSuccess('Member removed.');
-      await loadData();
-    } catch (err: any) {
-      setError(err.message || 'Failed to remove member.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update member status.');
     } finally {
-      setConfirmRemove(null);
+      setConfirmBusy(false);
     }
   }
 
-  const roleOptions: { value: InviteRole; label: string }[] = [
-    { value: 'owner', label: 'Owner (full access)' },
-    { value: 'administrator', label: 'Administrator' },
-    { value: 'finance_manager', label: 'Finance Manager' },
-    { value: 'accountant', label: 'Accountant' },
-    { value: 'sales_officer', label: 'Sales Officer' },
-    { value: 'cashier', label: 'Cashier' },
-    { value: 'viewer', label: 'Viewer (read-only)' },
+  const activeCount = members.filter((m) => m.status === 'active').length;
+  const suspendedCount = members.filter((m) => m.status === 'suspended').length;
+
+  const columns: DataColumn<Member>[] = [
+    {
+      id: 'member',
+      header: 'Team Member',
+      sortable: true,
+      sortValue: (m) => m.userName || m.userEmail || '',
+      csvValue: (m) => `${m.userName || 'Pending'} (${m.userEmail || ''})`,
+      cell: (m) => (
+        <div className="flex items-center gap-2.5">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent text-xs font-semibold text-accent-foreground">
+            {(m.userName || m.userEmail || 'U').charAt(0).toUpperCase()}
+          </span>
+          <div className="min-w-0">
+            <div className="truncate font-medium text-foreground">
+              {m.userName || 'Invited User'}
+            </div>
+            <div className="truncate text-[11px] text-muted-foreground">
+              {m.userEmail || '—'}
+            </div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: 'role',
+      header: 'Assigned Role',
+      sortable: true,
+      sortValue: (m) => m.role,
+      csvValue: (m) => m.role,
+      cell: (m) => (
+        <select
+          aria-label={`Role for ${m.userName || 'member'}`}
+          className="h-8 rounded-md border border-border bg-card px-2.5 text-xs text-foreground disabled:opacity-60"
+          value={m.role as InviteRole}
+          onChange={(e) => handleUpdateRole(m.userId ?? '', e.target.value as InviteRole)}
+          disabled={m.role === 'owner' || !m.userId}
+        >
+          {ROLE_OPTIONS.map((r) => (
+            <option key={r.value} value={r.value}>
+              {r.label}
+            </option>
+          ))}
+        </select>
+      ),
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      sortable: true,
+      sortValue: (m) => m.status,
+      csvValue: (m) => m.status,
+      cell: (m) => <StatusBadge status={m.status} />,
+    },
+    {
+      id: 'actions',
+      header: 'Actions',
+      align: 'right',
+      hideable: false,
+      cell: (m) => (
+        <div className="flex items-center justify-end gap-1.5">
+          {m.role !== 'owner' && m.userId ? (
+            <>
+              {m.status === 'active' && (
+                <button
+                  type="button"
+                  className="row-action"
+                  onClick={() => setConfirmAction({ type: 'suspend', member: m })}
+                >
+                  Suspend
+                </button>
+              )}
+              <button
+                type="button"
+                className="row-action danger"
+                onClick={() => setConfirmAction({ type: 'remove', member: m })}
+              >
+                Remove
+              </button>
+            </>
+          ) : (
+            <span className="text-[11px] text-muted-foreground">Protected</span>
+          )}
+        </div>
+      ),
+    },
   ];
 
-  const statusConfig: Record<string, { label: string; color: string; icon: string }> = {
-    active: { label: 'Active', color: 'bg-green-100 text-green-700 border-green-200', icon: 'check' },
-    suspended: { label: 'Suspended', color: 'bg-amber-100 text-amber-700 border-amber-200', icon: 'pause' },
-    removed: { label: 'Removed', color: 'bg-rose-100 text-rose-700 border-rose-200', icon: 'x' },
-    pending: { label: 'Pending', color: 'bg-blue-100 text-blue-700 border-blue-200', icon: 'clock' },
-  };
-
   return (
-    <div className="space-y-6">
-      {/* Toolbar header — refined Liquid Glass with design system tokens */}
-      <header className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl border border-jt-border/50 bg-jt-surface/80 backdrop-blur-md shadow-sm">
-        <div>
-          <h1 className="text-lg font-semibold text-jt-text-strong tracking-tight leading-[1.25]">
-            Business Members
-          </h1>
-          <p className="text-sm text-jt-muted/80 font-medium tracking-wider">
-            Manage team access and permissions for {business?.name || 'this business'}
-          </p>
-        </div>
-        <button
-          onClick={() => setOpenInviteForm(true)}
-          className="primary-button px-4 py-2.5 text-sm font-medium min-h-[44px] min-w-[44px] focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
-        >
-          <Plus size={14} /> Invite Member
-        </button>
-      </header>
+    <StandaloneShell
+      context={shell}
+      activeKey="Users"
+      breadcrumbs={[{ label: 'Administration' }, { label: 'Team & Permissions' }]}
+      loading={loading}
+      error={error}
+      onRetry={loadData}
+    >
+      <PageHeader
+        eyebrow="Access Governance"
+        title={business ? `${business.name} — Team & Permissions` : 'Team & Permissions'}
+        description="Manage organisation members, role-based access permissions, and pending workspace invitations."
+        actions={
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => {
+              setFormError('');
+              setInviteOpen(true);
+            }}
+          >
+            <Plus className="h-4 w-4" />
+            Invite Member
+          </button>
+        }
+      />
 
-      {error && (
-        <div className="p-3 rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm" role="alert">
-          <AlertCircle size={14} className="mr-2" />
-          {error}
+      {toast && (
+        <div className="toast-message mb-4 flex items-center justify-between gap-2" role="status">
+          <span>{toast}</span>
+          <button type="button" className="text-xs underline" onClick={() => setToast('')}>
+            Dismiss
+          </button>
         </div>
       )}
 
-      {success && (
-        <div className="p-3 rounded-lg border border-green-200 bg-green-50 text-green-700 text-sm">
-          <ShieldCheck size={14} className="mr-2" />
-          {success}
-        </div>
-      )}
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <MetricCard
+          label="Total Members"
+          value={members.length}
+          note={business ? `${business.currency || 'UGX'} · ${business.country || ''}` : 'Workspace access'}
+          icon={<Users className="h-4 w-4" />}
+          tone="primary"
+        />
+        <MetricCard
+          label="Active Members"
+          value={activeCount}
+          note="Currently authorized"
+          icon={<UserCheck className="h-4 w-4" />}
+          tone="success"
+        />
+        <MetricCard
+          label="Suspended"
+          value={suspendedCount}
+          note="Access paused"
+          icon={<UserX className="h-4 w-4" />}
+          tone={suspendedCount > 0 ? 'warning' : 'neutral'}
+        />
+      </div>
 
-      {business ? (
-        <>
-          <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-            <div className="p-6 border-b border-jt-border/50">
-              <h2 className="text-lg font-semibold text-jt-text">{business.name}</h2>
-              <p className="text-sm text-jt-muted mt-1">
-                {business.email || 'No email'} · {business.city || 'No city'}
-                {business.country ? `, ${business.country}` : ''}
-              </p>
-            </div>
-            <div className="p-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div>
-                  <h3 className="text-sm font-semibold text-jt-muted uppercase tracking-wider mb-3">
-                    Business Details
-                  </h3>
-                  <div className="space-y-2">
-                    <div className="flex justify-between text-sm">
-                      <span className="text-jt-muted">Legal Name</span>
-                      <span className="text-jt-text">{business.legalName || '—'}</span>
-                    </div>
-                    <div className="flex justify-between text-sm">
-                      <span className="text-jt-muted">Currency</span>
-                      <span className="text-jt-text">{business.currency}</span>
-                    </div>
-                    <div className="flex justify-between text-sm">
-                      <span className="text-jt-muted">Phone</span>
-                      <span className="text-jt-text">{business.phone || '—'}</span>
-                    </div>
-                    <div className="flex justify-between text-sm">
-                      <span className="text-jt-muted">Address</span>
-                      <span className="text-jt-text truncate max-w-[200px]">
-                        {business.city || '—'}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-sm">
-                      <span className="text-jt-muted">Status</span>
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border min-h-[20px] min-w-[20px] ${
-                          business.status === 'active'
-                            ? 'bg-green-100 text-green-700 border-green-200'
-                            : 'bg-rose-100 text-rose-700 border-rose-200'
-                        }`}
-                        aria-label={`Business status: ${business.status}`}
-                      >
-                        <span className="w-1.5 h-1.5 rounded-full bg-current opacity-60" />
-                        {business.status}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-jt-muted uppercase tracking-wider mb-3">
-                    Member Summary
-                  </h3>
-                  <div className="space-y-2">
-                    <div className="flex justify-between text-sm">
-                      <span className="text-jt-muted">Total Members</span>
-                      <span className="text-jt-text font-medium">{members.length}</span>
-                    </div>
-                    <div className="flex justify-between text-sm">
-                      <span className="text-jt-muted">Active</span>
-                      <span className="text-jt-text font-medium text-green-600">
-                        {members.filter((m) => m.status === 'active').length}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-sm">
-                      <span className="text-jt-muted">Suspended</span>
-                      <span className="text-jt-text font-medium text-amber-600">
-                        {members.filter((m) => m.status === 'suspended').length}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-            <div className="p-6 border-b border-jt-border/50">
-              <h3 className="text-lg font-semibold text-jt-text">Team Members</h3>
-            </div>
-            <div className="p-6">
-              {members.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-10 text-center">
-                  <User size={36} className="text-jt-muted/50 mb-4" />
-                  <p className="text-sm text-jt-muted mb-4">No team members yet.</p>
-                  <button
-                    className="primary-button"
-                    onClick={() => setOpenInviteForm(true)}
-                  >
-                    <Plus size={14} /> Invite First Member
-                  </button>
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left">
-                    <thead>
-                      <tr className="border-b border-jt-border/50 bg-jt-surface/50 sticky top-0 z-10">
-                        <th scope="col" className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
-                          Member
-                        </th>
-                        <th scope="col" className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
-                          Role
-                        </th>
-                        <th scope="col" className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider">
-                          Status
-                        </th>
-                        <th scope="col" className="px-4 py-3.5 text-[10px] font-semibold text-jt-muted uppercase tracking-wider text-right">
-                          Actions
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-jt-border/50">
-                      {members.map((member, i) => (
-                        <tr
-                          key={member.id}
-                          className={`hover:bg-jt-surface/50 transition-colors group border-b border-jt-border/50 last:border-0 ${i % 2 === 1 ? 'bg-jt-surface/30' : ''}`}
-                        >
-                          <td className="px-4 py-3.5">
-                            <div className="flex items-center gap-3">
-                              <div className="w-8 h-8 rounded-full bg-blue-50 flex items-center justify-center">
-                                <span className="text-blue-600 font-medium text-xs">
-                                  {member.userName?.charAt(0) || 'U'}
-                                </span>
-                              </div>
-                              <div className="flex-1 min-w-0">
-                                <p className="text-sm font-medium text-jt-text truncate">
-                                  {member.userName || 'Unknown User'}
-                                </p>
-                                <p className="text-xs text-jt-muted truncate">
-                                  {member.userEmail || '—'}
-                                </p>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="px-4 py-3.5">
-                            <select
-                              aria-label={`Role for ${member.userName || 'member'}`}
-                              className="border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal transition-all min-h-[28px]"
-                              value={member.role as InviteRole}
-                              onChange={(e) =>
-                                handleUpdateRole(member.userId ?? '', e.target.value as InviteRole)
-                              }
-                              disabled={member.role === 'owner'}
-                            >
-                              {roleOptions.map((r) => (
-                                <option key={r.value} value={r.value}>
-                                  {r.label}
-                                </option>
-                              ))}
-                            </select>
-                            {member.role === 'owner' && (
-                              <span className="ml-2 text-[10px] text-jt-muted">Owner</span>
-                            )}
-                          </td>
-                          <td className="px-4 py-3.5">
-                            <span
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border min-h-[20px] min-w-[20px] ${
-                                statusConfig[member.status]?.color || statusConfig.pending.color
-                              }`}
-                              aria-label={`Status: ${statusConfig[member.status]?.label || member.status}`}
-                            >
-                              <span className={`w-1.5 h-1.5 rounded-full bg-current opacity-60`} />
-                              {statusConfig[member.status]?.label || member.status}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3.5 text-right">
-                            <div className="flex items-center gap-1">
-                              {member.role !== 'owner' && member.status === 'active' && (
-                                <button
-                                  onClick={() => handleSuspend(member.userId ?? '')}
-                                  className="row-action text-amber-600 hover:bg-amber-50 focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
-                                  aria-label="Suspend member"
-                                  title="Suspend member"
-                                >
-                                  Suspend
-                                </button>
-                              )}
-                              {member.role !== 'owner' && (
-                                <button
-                                  onClick={() => handleRemove(member.userId ?? '')}
-                                  className="row-action text-rose-600 hover:bg-rose-50 focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2"
-                                  aria-label="Remove member"
-                                  title="Remove member"
-                                >
-                                  Remove
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </section>
-        </>
-      ) : null}
-
-      {openInviteForm && (
-        <section
-          className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="invite-dialog-title"
-        >
-          <div className="p-6 border-b border-jt-border/50">
-            <h3 id="invite-dialog-title" className="text-lg font-semibold text-jt-text">
-              Invite New Member
-            </h3>
+      {business && (
+        <div className="mb-6 grid gap-3 rounded-[var(--jt-radius)] border border-border bg-card p-4 text-xs sm:grid-cols-4">
+          <div>
+            <div className="text-[11px] text-muted-foreground">Entity Name</div>
+            <div className="mt-0.5 font-semibold text-foreground">{business.name}</div>
           </div>
-          <div className="p-6">
-            <form onSubmit={handleInviteSubmit} className="space-y-5">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div>
+            <div className="text-[11px] text-muted-foreground">Legal Name</div>
+            <div className="mt-0.5 font-medium text-foreground">{business.legalName || '—'}</div>
+          </div>
+          <div>
+            <div className="text-[11px] text-muted-foreground">Location & Currency</div>
+            <div className="mt-0.5 font-medium text-foreground">
+              {[business.city, business.country].filter(Boolean).join(', ') || '—'} ·{' '}
+              {business.currency || 'UGX'}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] text-muted-foreground">Workspace Status</div>
+            <div className="mt-0.5">
+              <StatusBadge status={business.status} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      <DataTable
+        data={members}
+        columns={columns}
+        rowKey={(m) => m.id}
+        loading={loading}
+        error={error}
+        onRetry={loadData}
+        searchPlaceholder="Search members by name, email, or role..."
+        searchPredicate={(m, q) =>
+          [m.userName, m.userEmail, m.role, m.status]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+            .includes(q)
+        }
+        exportFilename="business-members"
+        emptyTitle="No team members found"
+        emptyDescription="Invite accountants, finance managers, sales officers, or viewers to collaborate."
+        emptyAction={
+          <button type="button" className="primary-button" onClick={() => setInviteOpen(true)}>
+            <Plus className="h-4 w-4" />
+            Invite First Member
+          </button>
+        }
+      />
+
+      {inviteOpen && (
+        <div className="modal-backdrop" onClick={() => !submitting && setInviteOpen(false)}>
+          <div
+            className="modal-card max-w-lg"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="invite-dialog-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-border pb-3">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-[var(--jt-teal)]" />
+                <h2 id="invite-dialog-title" className="text-base font-semibold text-foreground">
+                  Invite Team Member
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setInviteOpen(false)}
+                disabled={submitting}
+                aria-label="Close invite modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {formError && (
+              <div className="mb-4 rounded-md border border-[var(--jt-danger-border)] bg-[var(--jt-danger-bg)] px-3 py-2 text-xs text-[var(--jt-danger-fg)]">
+                {formError}
+              </div>
+            )}
+
+            <form onSubmit={handleInviteSubmit} className="space-y-4">
+              <FormSection title="Invitation Details">
                 <div>
-                  <label
-                    htmlFor="invite-email"
-                    className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5"
-                  >
-                    Email Address
+                  <label htmlFor="invite-email" className="mb-1 block text-xs font-medium text-foreground">
+                    Work Email Address *
                   </label>
                   <input
                     id="invite-email"
                     type="email"
                     required
-                    autoComplete="email"
-                    className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
+                    placeholder="colleague@company.com"
+                    className="h-9 w-full rounded-md border border-border bg-card px-3 text-xs text-foreground"
                     value={inviteForm.email}
                     onChange={(e) => setInviteForm({ ...inviteForm, email: e.target.value })}
-                    placeholder="name@business.com"
                   />
                 </div>
                 <div>
-                  <label
-                    htmlFor="invite-role"
-                    className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5"
-                  >
-                    Role
+                  <label htmlFor="invite-role" className="mb-1 block text-xs font-medium text-foreground">
+                    RBAC Role *
                   </label>
                   <select
                     id="invite-role"
-                    autoComplete="role"
-                    className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
+                    className="h-9 w-full rounded-md border border-border bg-card px-2.5 text-xs text-foreground"
                     value={inviteForm.role}
-                    onChange={(e) => setInviteForm({ ...inviteForm, role: e.target.value as InviteRole })}
+                    onChange={(e) =>
+                      setInviteForm({ ...inviteForm, role: e.target.value as InviteRole })
+                    }
                   >
-                    {roleOptions.map((r) => (
+                    {ROLE_OPTIONS.map((r) => (
                       <option key={r.value} value={r.value}>
                         {r.label}
                       </option>
                     ))}
                   </select>
                 </div>
-              </div>
-              <div className="pt-4">
-                <p className="text-xs text-jt-muted mb-2">Role descriptions:</p>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-4">
-                  {roleOptions.map((r) => (
-                    <div key={r.value} className="flex items-start gap-2 p-2 rounded-lg border border-jt-border/50 bg-jt-surface/50">
-                      <span className="text-[10px] font-semibold text-jt-muted">{r.value}</span>
-                      <span className="text-[10px] text-jt-muted">{r.label}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div className="flex gap-3">
+              </FormSection>
+
+              <div className="flex justify-end gap-2 border-t border-border pt-4">
                 <button
                   type="button"
-                  className="button-secondary flex-1 px-4 py-2.5 text-sm font-medium min-h-[28px]"
-                  onClick={() => setOpenInviteForm(false)}
+                  className="button-secondary"
+                  onClick={() => setInviteOpen(false)}
+                  disabled={submitting}
                 >
                   Cancel
                 </button>
-                <button type="submit" className="primary-button flex-1 px-4 py-2.5 text-sm font-medium min-h-[28px]" disabled={submitting}>
-                  {submitting ? 'Sending…' : 'Send Invitation'}
+                <button type="submit" className="primary-button" disabled={submitting}>
+                  {submitting ? 'Sending...' : 'Send Invitation'}
                 </button>
               </div>
             </form>
           </div>
-        </section>
+        </div>
       )}
 
-      {/* Confirmation dialog for member removal */}
-      {confirmRemove && (
-        <section
-          className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="confirm-remove-title"
-        >
-          <div className="p-6 border-b border-jt-border/50">
-            <h3 id="confirm-remove-title" className="text-lg font-semibold text-jt-text-strong">
-              Remove Member
-            </h3>
-          </div>
-          <div className="p-6">
-            <p className="text-sm text-jt-text">
-              Are you sure you want to remove this member? This cannot be undone.
-            </p>
-            <div className="mt-6 flex justify-end gap-3">
-              <button
-                onClick={() => setConfirmRemove(null)}
-                className="px-4 py-2.5 text-sm font-medium text-jt-muted hover:bg-jt-surface/50 rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleConfirmRemove}
-                disabled={submitting}
-                className="px-4 py-2.5 text-sm font-medium text-white bg-jt-teal hover:bg-jt-teal-dark rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-jt-teal focus-visible:ring-offset-2 disabled:opacity-50"
-              >
-                {submitting ? 'Processing…' : 'Remove Member'}
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
-    </div>
+      <ConfirmDialog
+        open={Boolean(confirmAction)}
+        title={confirmAction?.type === 'suspend' ? 'Suspend Member' : 'Remove Member'}
+        description={
+          confirmAction?.type === 'suspend'
+            ? `Suspend ${confirmAction.member.userName || confirmAction.member.userEmail}? They will lose workspace access immediately.`
+            : `Permanently remove ${confirmAction?.member.userName || confirmAction?.member.userEmail} from ${business?.name || 'this organisation'}? This action cannot be undone.`
+        }
+        confirmLabel={confirmAction?.type === 'suspend' ? 'Suspend Access' : 'Remove Member'}
+        destructive
+        busy={confirmBusy}
+        onConfirm={handleConfirmMemberAction}
+        onClose={() => setConfirmAction(null)}
+      />
+    </StandaloneShell>
   );
 }

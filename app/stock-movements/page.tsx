@@ -1,14 +1,21 @@
 'use client';
 
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, RefreshCw } from 'lucide-react';
+import { getShellContext, listItems, listWarehouses } from '@/app/actions/finance';
+import { PageHeader, type ErpShellContext } from '@/components/erp/ErpShell';
+import { StandaloneShell } from '@/components/erp/StandaloneShell';
+import { MetricCard } from '@/components/erp/MetricCard';
+import { StatusBadge } from '@/components/erp/StatusBadge';
+import { DataTable, type DataColumn } from '@/components/erp/DataTable';
 
 type Movement = {
   id: string;
   itemId: string;
   warehouseId: string;
   movementType: string;
-  quantity: number;
-  unitCost?: number;
+  quantity: number | string;
+  unitCost?: number | string;
   referenceType?: string;
   referenceId?: string;
   referenceNumber?: string;
@@ -16,10 +23,17 @@ type Movement = {
   createdAt: string;
 };
 
+type ItemOption = { id: string; sku: string; name: string };
+type WarehouseOption = { id: string; name: string };
+
 const REQUEST_TIMEOUT_MS = 15000;
 
 export default function StockMovementsPage() {
+  const [shell, setShell] = useState<ErpShellContext | null>(null);
   const [movements, setMovements] = useState<Movement[]>([]);
+  const [items, setItems] = useState<ItemOption[]>([]);
+  const [warehouses, setWarehouses] = useState<WarehouseOption[]>([]);
+  const [typeFilter, setTypeFilter] = useState('all');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -42,11 +56,20 @@ export default function StockMovementsPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/stock-movements', {
-        signal: controller.signal,
-        credentials: 'same-origin',
-      });
+      const [ctx, res, catItems, whs] = await Promise.all([
+        getShellContext(),
+        fetch('/api/stock-movements', {
+          signal: controller.signal,
+          credentials: 'same-origin',
+        }),
+        listItems().catch(() => []),
+        listWarehouses().catch(() => []),
+      ]);
       clearTimeout(timeoutId);
+      setShell(ctx);
+      setItems(catItems as ItemOption[]);
+      setWarehouses(whs as WarehouseOption[]);
+
       if (!res.ok) {
         if (res.status === 401) throw new Error('Please sign in to continue.');
         if (res.status === 403) throw new Error('You do not have access to stock movements.');
@@ -59,14 +82,12 @@ export default function StockMovementsPage() {
       const data = await res.json();
       if (!mountedRef.current || controller.signal.aborted) return;
       setMovements(Array.isArray(data) ? data : []);
-    } catch (err: any) {
-      if (!mountedRef.current || controller.signal.aborted) {
-        return;
-      }
-      if (err?.name === 'AbortError') {
+    } catch (err) {
+      if (!mountedRef.current || controller.signal.aborted) return;
+      if (err instanceof Error && err.name === 'AbortError') {
         setError('Request timed out. Please try again.');
       } else {
-        setError(err?.message || 'Failed to load stock movements.');
+        setError(err instanceof Error ? err.message : 'Failed to load stock movements.');
       }
       setMovements([]);
     } finally {
@@ -79,101 +100,195 @@ export default function StockMovementsPage() {
     loadData();
   }, [loadData]);
 
+  const itemMap = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
+  const warehouseMap = useMemo(() => new Map(warehouses.map((w) => [w.id, w.name])), [warehouses]);
+
+  const filteredMovements = useMemo(() => {
+    if (typeFilter === 'all') return movements;
+    return movements.filter((m) => m.movementType === typeFilter);
+  }, [movements, typeFilter]);
+
+  const inboundCount = movements.filter((m) => m.movementType === 'in').length;
+  const outboundCount = movements.filter((m) => m.movementType === 'out').length;
+
+  const columns: DataColumn<Movement>[] = [
+    {
+      id: 'item',
+      header: 'Item',
+      sortable: true,
+      sortValue: (m) => itemMap.get(m.itemId)?.name ?? m.itemId,
+      csvValue: (m) => {
+        const it = itemMap.get(m.itemId);
+        return it ? `${it.sku} - ${it.name}` : m.itemId;
+      },
+      cell: (m) => {
+        const it = itemMap.get(m.itemId);
+        return it ? (
+          <div>
+            <div className="font-medium text-foreground">{it.name}</div>
+            <div className="font-mono text-[11px] text-muted-foreground">{it.sku}</div>
+          </div>
+        ) : (
+          <span className="font-mono text-xs text-muted-foreground">{m.itemId.slice(0, 8)}...</span>
+        );
+      },
+    },
+    {
+      id: 'warehouse',
+      header: 'Warehouse',
+      sortable: true,
+      sortValue: (m) => warehouseMap.get(m.warehouseId) ?? m.warehouseId,
+      csvValue: (m) => warehouseMap.get(m.warehouseId) ?? m.warehouseId,
+      cell: (m) => (
+        <span className="text-xs text-foreground">
+          {warehouseMap.get(m.warehouseId) ?? `${m.warehouseId.slice(0, 8)}...`}
+        </span>
+      ),
+    },
+    {
+      id: 'type',
+      header: 'Movement',
+      sortable: true,
+      sortValue: (m) => m.movementType,
+      csvValue: (m) => m.movementType,
+      cell: (m) => {
+        const tone =
+          m.movementType === 'in'
+            ? 'success'
+            : m.movementType === 'out'
+              ? 'info'
+              : 'warning';
+        return <StatusBadge status={m.movementType} tone={tone} />;
+      },
+    },
+    {
+      id: 'quantity',
+      header: 'Quantity',
+      align: 'right',
+      sortable: true,
+      sortValue: (m) => Number(m.quantity),
+      csvValue: (m) => Number(m.quantity),
+      cell: (m) => (
+        <span className="tabular-nums font-medium text-foreground">
+          {Number(m.quantity).toLocaleString()}
+        </span>
+      ),
+    },
+    {
+      id: 'reference',
+      header: 'Reference',
+      csvValue: (m) => m.referenceNumber || m.referenceType || '—',
+      cell: (m) => (
+        <span className="font-mono text-xs text-muted-foreground">
+          {m.referenceNumber || m.referenceType || '—'}
+        </span>
+      ),
+    },
+    {
+      id: 'createdAt',
+      header: 'Recorded At',
+      sortable: true,
+      sortValue: (m) => m.createdAt,
+      csvValue: (m) => m.createdAt,
+      cell: (m) => (
+        <span className="tabular-nums text-xs text-muted-foreground">
+          {new Date(m.createdAt).toLocaleString()}
+        </span>
+      ),
+    },
+  ];
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-jt-text">Stock Movements</h1>
-          <p className="text-jt-muted text-sm">Track inventory movements across warehouses</p>
-        </div>
-        <button className="button-secondary" onClick={loadData} disabled={loading}>
-          {loading ? 'Loading…' : 'Refresh'}
-        </button>
+    <StandaloneShell
+      context={shell}
+      activeKey="stock-movements"
+      breadcrumbs={[{ label: 'Inventory' }, { label: 'Stock Movements' }]}
+      loading={loading}
+      error={error}
+      onRetry={loadData}
+    >
+      <PageHeader
+        eyebrow="Inventory Ledger"
+        title="Stock Movements"
+        description="Immutable ledger of inbound receipts, dispatches, transfers, and manual stock adjustments."
+        actions={
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={loadData}
+            disabled={loading}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh Ledger
+          </button>
+        }
+      />
+
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <MetricCard
+          label="Total Movements"
+          value={movements.length}
+          note="All warehouse ledger events"
+          icon={<ArrowLeftRight className="h-4 w-4" />}
+          tone="primary"
+        />
+        <MetricCard
+          label="Inbound Receipts"
+          value={inboundCount}
+          note="Stock additions & returns"
+          icon={<ArrowDownLeft className="h-4 w-4" />}
+          tone="success"
+        />
+        <MetricCard
+          label="Outbound Dispatches"
+          value={outboundCount}
+          note="Fulfillments & issues"
+          icon={<ArrowUpRight className="h-4 w-4" />}
+          tone="teal"
+        />
       </div>
 
-      {error && (
-        <div className="mb-4 p-3 rounded-lg border border-red-200 bg-red-50 text-red-700 flex items-center justify-between">
-          <span>{error}</span>
-          <button className="button-secondary" onClick={loadData} disabled={loading}>
-            Retry
-          </button>
-        </div>
-      )}
-
-      {loading && movements.length === 0 ? (
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-          <div className="p-8 flex items-center justify-center">
-            <p className="text-sm text-jt-muted">Loading stock movements…</p>
-          </div>
-        </section>
-      ) : movements.length === 0 ? (
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-          <div className="p-8 flex flex-col items-center justify-center text-center">
-            <p className="text-sm text-jt-muted mb-4">No stock movements recorded yet.</p>
-          </div>
-        </section>
-      ) : (
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left">
-              <thead>
-                <tr className="border-b border-jt-border/50 bg-jt-surface/50 sticky top-0 z-10">
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Item
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Warehouse
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Type
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Quantity
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Reference
-                  </th>
-                  <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                    Date
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-jt-border/50">
-                {movements.map((m: Movement) => (
-                  <tr key={m.id} className="hover:bg-jt-surface/50 transition-colors">
-                    <td className="px-4 py-3 text-sm text-jt-text truncate max-w-[100px]">
-                      {m.itemId}
-                    </td>
-                    <td className="px-4 py-3 text-sm text-jt-text truncate max-w-[100px]">
-                      {m.warehouseId}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-xs font-semibold border inline-block ${
-                          m.movementType === 'in'
-                            ? 'bg-green-100 text-green-700 border-green-200'
-                            : m.movementType === 'out'
-                              ? 'bg-blue-100 text-blue-700 border-blue-200'
-                              : m.movementType === 'adjustment'
-                                ? 'bg-amber-100 text-amber-700 border-amber-200'
-                                : 'bg-indigo-100 text-indigo-700 border-indigo-200'
-                        }`}
-                      >
-                        {m.movementType}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-sm text-jt-text">{m.quantity}</td>
-                    <td className="px-4 py-3 text-sm text-jt-text truncate max-w-[100px]">
-                      {m.referenceNumber || '-'}
-                    </td>
-                    <td className="px-4 py-3 text-sm text-jt-muted">{m.createdAt}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-    </div>
+      <DataTable
+        data={filteredMovements}
+        columns={columns}
+        rowKey={(m) => m.id}
+        loading={loading}
+        error={error}
+        onRetry={loadData}
+        searchPlaceholder="Search movements by item, SKU, warehouse, or reference..."
+        searchPredicate={(m, q) => {
+          const it = itemMap.get(m.itemId);
+          return [
+            it?.name,
+            it?.sku,
+            warehouseMap.get(m.warehouseId),
+            m.movementType,
+            m.referenceNumber,
+            m.referenceType,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+            .includes(q);
+        }}
+        filters={[
+          {
+            id: 'movementType',
+            label: 'Filter by movement type',
+            value: typeFilter,
+            onChange: setTypeFilter,
+            options: [
+              { label: 'All movement types', value: 'all' },
+              { label: 'Inbound (in)', value: 'in' },
+              { label: 'Outbound (out)', value: 'out' },
+              { label: 'Adjustment', value: 'adjustment' },
+            ],
+          },
+        ]}
+        exportFilename="stock-movements"
+        emptyTitle="No stock movements recorded"
+        emptyDescription="Stock movements appear automatically as goods receipts are confirmed, orders are fulfilled, or stock adjustments are posted."
+      />
+    </StandaloneShell>
   );
 }

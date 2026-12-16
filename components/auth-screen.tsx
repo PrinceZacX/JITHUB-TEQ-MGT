@@ -1,12 +1,10 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { authClient } from '@/lib/auth-client';
 import { ArrowRight, Check, Eye, EyeOff, LockKeyhole, Mail, ShieldCheck } from 'lucide-react';
 
 export function AuthScreen({ authAvailable }: { authAvailable: boolean }) {
-  const router = useRouter();
   const [mode, setMode] = useState<'sign-in' | 'sign-up'>('sign-in');
   const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState(false);
@@ -54,11 +52,13 @@ export function AuthScreen({ authAvailable }: { authAvailable: boolean }) {
         : await authClient.signIn.email({ email, password });
     setPending(false);
     if (result.error) {
-      setError('We could not verify those details. Check your information and try again.');
+      setError(
+        result.error.message ||
+          'We could not verify those details. Check your information and try again.',
+      );
       return;
     }
-    router.push('/');
-    router.refresh();
+    window.location.assign('/');
   }
 
   return (
@@ -71,26 +71,29 @@ export function AuthScreen({ authAvailable }: { authAvailable: boolean }) {
           </span>
         </a>
         <div className="auth-brand-copy">
-          <span className="eyebrow">FINANCE, WITH CLARITY</span>
+          <span className="eyebrow">JITHUB TEQ · INTELLIGENT BUSINESS MANAGEMENT</span>
           <h1>
             Make every
             <br />
-            transaction
+            operation
             <br />
             <em>count.</em>
           </h1>
-          <p>One clear view of your invoices, payments and the people behind them.</p>
+          <p>
+            Finance, inventory, procurement, and service operations unified in a single
+            multi-tenant ERP workspace.
+          </p>
         </div>
         <div className="trust-note">
           <ShieldCheck size={17} />
-          <span>Secure, private business workspace</span>
+          <span>Secure, multi-tenant enterprise workspace</span>
         </div>
         <div className="auth-orbit orbit-one" />
         <div className="auth-orbit orbit-two" />
       </section>
       <section className="auth-form-panel">
         <div className="auth-topline">
-          <span>Beyond Technology, We Build Trust.</span>
+          <span>JITHUB-IT · Commercial ERP</span>
           <span>UGANDA · UGX</span>
         </div>
         <div className="auth-card">
@@ -99,12 +102,12 @@ export function AuthScreen({ authAvailable }: { authAvailable: boolean }) {
             <strong>JITHUB-TEQ</strong>
           </div>
           <div className="auth-heading">
-            <span className="eyebrow">YOUR BUSINESS, IN BALANCE</span>
+            <span className="eyebrow">YOUR ORGANISATION, IN BALANCE</span>
             <h2>{mode === 'sign-in' ? 'Welcome back' : 'Create your workspace'}</h2>
             <p>
               {mode === 'sign-in'
-                ? 'Sign in to manage your financial operations.'
-                : 'Get started with your business account.'}
+                ? 'Sign in to access your JITHUB-TEQ workspace.'
+                : 'Get started with your organisation account.'}
             </p>
           </div>
           {!authAvailable && (
@@ -212,6 +215,7 @@ export function AuthScreen({ authAvailable }: { authAvailable: boolean }) {
           <p className="auth-switch">
             {mode === 'sign-in' ? 'New to JITHUB-TEQ?' : 'Already have an account?'}{' '}
             <button
+              type="button"
               className="text-button"
               disabled={!authAvailable}
               onClick={() => {

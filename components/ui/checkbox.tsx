@@ -4,10 +4,10 @@ import * as React from 'react';
 import { cn } from '@/lib/utils';
 import { Check } from 'lucide-react';
 
-interface CheckboxProps extends React.InputHTMLAttributes<HTMLInputElement> {}
+type CheckboxProps = React.InputHTMLAttributes<HTMLInputElement>;
 
 const Checkbox = React.forwardRef<HTMLInputElement, CheckboxProps>(
-  ({ className, checked, ...props }, ref) => {
+  ({ className, checked: _checked, ...props }, ref) => {
     return (
       <label className={cn('flex items-center cursor-pointer select-none', className)}>
         <input

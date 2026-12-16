@@ -1,5 +1,5 @@
-import { headers } from 'next/headers';
-import { redirect } from 'next/navigation';
+import Link from 'next/link';
+import { CheckCircle2, ShieldAlert } from 'lucide-react';
 import { verifyReceipt } from '@/app/actions/finance';
 
 export const dynamic = 'force-dynamic';
@@ -16,52 +16,75 @@ export default async function VerifyPage({ params }: { params: Promise<{ token: 
 }
 
 function ValidReceipt({ receipt }: { receipt: any }) {
+  const isVoided = receipt.status === 'voided';
   return (
     <main className="verify-page">
       <div className="verify-card">
-        <div className="verify-header">
-          <span className="badge valid">Valid receipt</span>
-          <h1>Receipt Verification</h1>
+        <div className="mb-5 flex items-center justify-between border-b border-border pb-4">
+          <div className="flex items-center gap-2.5">
+            <span className="grid h-8 w-8 place-items-center rounded-lg bg-[var(--jt-forest)] font-heading text-sm font-bold text-[#5EEAD4]">
+              J
+            </span>
+            <div>
+              <div className="font-heading text-xs font-bold tracking-wider text-foreground">
+                JITHUB<span className="text-[var(--jt-teal)]">-</span>TEQ
+              </div>
+              <div className="text-[10px] text-muted-foreground">Digital Receipt Registry</div>
+            </div>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
+              isVoided
+                ? 'border-[var(--jt-danger-border)] bg-[var(--jt-danger-bg)] text-[var(--jt-danger-fg)]'
+                : 'border-[var(--jt-success-border)] bg-[var(--jt-success-bg)] text-[var(--jt-success-fg)]'
+            }`}
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            {isVoided ? 'Voided Receipt' : 'Verified Authentic'}
+          </span>
         </div>
-        <dl className="verify-details">
-          <div>
-            <dt>Receipt number</dt>
-            <dd>{receipt.number}</dd>
+
+        <h1 className="text-lg font-semibold text-foreground">Receipt Verification</h1>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Cryptographic verification against the issuing entity ledger.
+        </p>
+
+        <dl className="mt-5 divide-y divide-border/70 rounded-lg border border-border bg-muted/20 text-xs">
+          <div className="flex items-center justify-between px-3.5 py-2.5">
+            <dt className="text-muted-foreground">Receipt Number</dt>
+            <dd className="font-mono font-semibold text-foreground">{receipt.number}</dd>
           </div>
-          <div>
-            <dt>Business</dt>
-            <dd>{receipt.businessName}</dd>
+          <div className="flex items-center justify-between px-3.5 py-2.5">
+            <dt className="text-muted-foreground">Issuing Organisation</dt>
+            <dd className="font-medium text-foreground">{receipt.businessName}</dd>
           </div>
-          <div>
-            <dt>Payment date</dt>
-            <dd>{new Date(receipt.paidAt).toLocaleDateString('en-GB')}</dd>
-          </div>
-          <div>
-            <dt>Amount</dt>
-            <dd>
-              <strong>{`UGX ${Number(receipt.amount).toLocaleString()}`}</strong>
+          <div className="flex items-center justify-between px-3.5 py-2.5">
+            <dt className="text-muted-foreground">Payment Date</dt>
+            <dd className="tabular-nums text-foreground">
+              {new Date(receipt.paidAt).toLocaleDateString('en-GB')}
             </dd>
           </div>
-          <div>
-            <dt>Currency</dt>
-            <dd>UGX</dd>
-          </div>
-          <div>
-            <dt>Status</dt>
-            <dd>
-              <span className={`status-pill status-${receipt.status}`}>{receipt.status}</span>
+          <div className="flex items-center justify-between px-3.5 py-2.5">
+            <dt className="text-muted-foreground">Amount</dt>
+            <dd className="tabular-nums font-semibold text-foreground">
+              UGX {Number(receipt.amount).toLocaleString()}
             </dd>
+          </div>
+          <div className="flex items-center justify-between px-3.5 py-2.5">
+            <dt className="text-muted-foreground">Status</dt>
+            <dd className="capitalize font-semibold text-foreground">{receipt.status}</dd>
           </div>
           {receipt.reference && (
-            <div>
-              <dt>Reference</dt>
-              <dd>{receipt.reference}</dd>
+            <div className="flex items-center justify-between px-3.5 py-2.5">
+              <dt className="text-muted-foreground">Reference</dt>
+              <dd className="font-mono text-foreground">{receipt.reference}</dd>
             </div>
           )}
         </dl>
-        <p className="verify-footer">
-          This receipt was issued by {receipt.businessName}. A voided receipt is no longer a valid
-          payment confirmation.
+
+        <p className="mt-4 text-[11px] leading-relaxed text-muted-foreground">
+          Issued by {receipt.businessName}. Voided receipts are no longer valid payment
+          confirmations.
         </p>
       </div>
     </main>
@@ -71,13 +94,23 @@ function ValidReceipt({ receipt }: { receipt: any }) {
 function InvalidReceipt() {
   return (
     <main className="verify-page">
-      <div className="verify-card">
-        <div className="verify-header">
-          <span className="badge invalid">Invalid receipt</span>
-          <h1>Receipt Verification</h1>
+      <div className="verify-card text-center">
+        <div className="mx-auto mb-3 grid h-11 w-11 place-items-center rounded-lg bg-[var(--jt-danger-bg)] text-[var(--jt-danger-fg)]">
+          <ShieldAlert className="h-5 w-5" />
         </div>
-        <p>We could not find a valid receipt matching this verification link.</p>
-        <p>The link may be expired, tampered with, or the receipt may not exist.</p>
+        <span className="inline-flex items-center rounded-md border border-[var(--jt-danger-border)] bg-[var(--jt-danger-bg)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--jt-danger-fg)]">
+          Invalid Verification Token
+        </span>
+        <h1 className="mt-3 text-lg font-semibold text-foreground">Receipt Not Found</h1>
+        <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+          We could not match this verification link to an active receipt. The link may be expired,
+          altered, or invalid.
+        </p>
+        <div className="mt-5">
+          <Link href="/sign-in" className="button-secondary">
+            Return to JITHUB-TEQ
+          </Link>
+        </div>
       </div>
     </main>
   );

@@ -1,294 +1,563 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { createGoodsReceipt, listGoodsReceipts, receiveGoodsReceipt } from '@/app/actions/finance';
-import { Plus } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, Clock, PackageCheck, Plus, X } from 'lucide-react';
+import {
+  createGoodsReceipt,
+  getShellContext,
+  listGoodsReceipts,
+  listPurchaseOrders,
+  listSuppliers,
+  listWarehouses,
+  receiveGoodsReceipt,
+} from '@/app/actions/finance';
+import { PageHeader, type ErpShellContext } from '@/components/erp/ErpShell';
+import { StandaloneShell } from '@/components/erp/StandaloneShell';
+import { MetricCard } from '@/components/erp/MetricCard';
+import { StatusBadge } from '@/components/erp/StatusBadge';
+import { DataTable, type DataColumn } from '@/components/erp/DataTable';
+import { ConfirmDialog } from '@/components/erp/ConfirmDialog';
+import { FormSection } from '@/components/erp/WorkflowWidgets';
+
+type GoodsReceiptRow = {
+  id: string;
+  number: string;
+  purchaseOrderId: string;
+  supplierId: string;
+  warehouseId: string;
+  status: string;
+  receivedDate: string;
+  total: string | number;
+};
+
+type PoOption = {
+  id: string;
+  number: string;
+  supplierId: string;
+  warehouseId: string;
+  status: string;
+};
+
+type SupplierOption = { id: string; name: string };
+type WarehouseOption = { id: string; name: string };
 
 export default function GoodsReceiptsPage() {
-  const [goodsReceipts, setGoodsReceipts] = useState<any[]>([]);
+  const [shell, setShell] = useState<ErpShellContext | null>(null);
+  const [receipts, setReceipts] = useState<GoodsReceiptRow[]>([]);
+  const [pos, setPos] = useState<PoOption[]>([]);
+  const [suppliers, setSuppliers] = useState<SupplierOption[]>([]);
+  const [warehouses, setWarehouses] = useState<WarehouseOption[]>([]);
   const [loading, setLoading] = useState(true);
-  const [openForm, setOpenForm] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState('all');
+
+  const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState({
     purchaseOrderId: '',
     supplierId: '',
     warehouseId: '',
-    receivedDate: '',
+    receivedDate: new Date().toISOString().slice(0, 10),
     notes: '',
   });
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
 
-  async function loadData() {
+  const [receiveTarget, setReceiveTarget] = useState<GoodsReceiptRow | null>(null);
+  const [receiving, setReceiving] = useState(false);
+  const [toast, setToast] = useState('');
+
+  const loadData = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      const rows = await listGoodsReceipts();
-      setGoodsReceipts(rows);
-    } catch {
-      setGoodsReceipts([]);
+      const [ctx, grRows, poRows, supRows, whRows] = await Promise.all([
+        getShellContext(),
+        listGoodsReceipts(),
+        listPurchaseOrders().catch(() => []),
+        listSuppliers().catch(() => []),
+        listWarehouses().catch(() => []),
+      ]);
+      setShell(ctx);
+      setReceipts(grRows as GoodsReceiptRow[]);
+      setPos(poRows as PoOption[]);
+      setSuppliers(supRows as SupplierOption[]);
+      setWarehouses(whRows as WarehouseOption[]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load goods receipts.');
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(''), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const poMap = useMemo(() => new Map(pos.map((p) => [p.id, p])), [pos]);
+  const supplierMap = useMemo(() => new Map(suppliers.map((s) => [s.id, s.name])), [suppliers]);
+  const warehouseMap = useMemo(() => new Map(warehouses.map((w) => [w.id, w.name])), [warehouses]);
+
+  const handleSelectPo = (poId: string) => {
+    const matched = poMap.get(poId);
+    if (matched) {
+      setForm((prev) => ({
+        ...prev,
+        purchaseOrderId: poId,
+        supplierId: matched.supplierId,
+        warehouseId: matched.warehouseId,
+      }));
+    } else {
+      setForm((prev) => ({ ...prev, purchaseOrderId: poId }));
+    }
+  };
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setLoading(true);
+    setSaving(true);
+    setFormError('');
     try {
-      await createGoodsReceipt({
+      const created = await createGoodsReceipt({
         purchaseOrderId: form.purchaseOrderId,
         supplierId: form.supplierId,
         warehouseId: form.warehouseId,
         receivedDate: form.receivedDate || undefined,
         notes: form.notes || undefined,
       });
-      setOpenForm(false);
+      setModalOpen(false);
       setForm({
         purchaseOrderId: '',
         supplierId: '',
         warehouseId: '',
-        receivedDate: '',
+        receivedDate: new Date().toISOString().slice(0, 10),
         notes: '',
       });
+      setToast(`Goods receipt ${created.number} logged as draft.`);
       await loadData();
-    } catch (err: any) {
-      setError(err.message || 'Failed to create goods receipt');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to create goods receipt.');
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   }
 
-  async function receiveReceipt(id: string) {
-    setLoading(true);
+  async function handleConfirmReceive() {
+    if (!receiveTarget) return;
+    setReceiving(true);
     try {
-      await receiveGoodsReceipt({ goodsReceiptId: id });
+      await receiveGoodsReceipt({ goodsReceiptId: receiveTarget.id });
+      setToast(`Goods receipt ${receiveTarget.number} marked as received.`);
+      setReceiveTarget(null);
       await loadData();
-    } catch (err: any) {
-      alert(err.message || 'Failed to receive goods');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to confirm goods receipt.');
     } finally {
-      setLoading(false);
+      setReceiving(false);
     }
   }
+
+  const filteredReceipts = useMemo(() => {
+    if (statusFilter === 'all') return receipts;
+    return receipts.filter((r) => r.status === statusFilter);
+  }, [receipts, statusFilter]);
+
+  const currency = shell?.activeBusiness?.currency ?? 'UGX';
+  const draftCount = receipts.filter((r) => r.status === 'draft').length;
+  const completedCount = receipts.filter((r) => r.status === 'completed' || r.status === 'received').length;
+
+  const columns: DataColumn<GoodsReceiptRow>[] = [
+    {
+      id: 'number',
+      header: 'Receipt #',
+      sortable: true,
+      sortValue: (r) => r.number,
+      csvValue: (r) => r.number,
+      cell: (r) => <span className="font-mono text-xs font-semibold text-foreground">{r.number}</span>,
+    },
+    {
+      id: 'po',
+      header: 'Purchase Order',
+      sortable: true,
+      sortValue: (r) => poMap.get(r.purchaseOrderId)?.number ?? r.purchaseOrderId,
+      csvValue: (r) => poMap.get(r.purchaseOrderId)?.number ?? r.purchaseOrderId,
+      cell: (r) => (
+        <span className="font-mono text-xs text-foreground">
+          {poMap.get(r.purchaseOrderId)?.number ?? `${r.purchaseOrderId.slice(0, 8)}...`}
+        </span>
+      ),
+    },
+    {
+      id: 'supplier',
+      header: 'Supplier',
+      sortable: true,
+      sortValue: (r) => supplierMap.get(r.supplierId) ?? r.supplierId,
+      csvValue: (r) => supplierMap.get(r.supplierId) ?? r.supplierId,
+      cell: (r) => (
+        <span className="font-medium text-foreground">
+          {supplierMap.get(r.supplierId) ?? `${r.supplierId.slice(0, 8)}...`}
+        </span>
+      ),
+    },
+    {
+      id: 'warehouse',
+      header: 'Warehouse',
+      sortable: true,
+      sortValue: (r) => warehouseMap.get(r.warehouseId) ?? r.warehouseId,
+      csvValue: (r) => warehouseMap.get(r.warehouseId) ?? r.warehouseId,
+      cell: (r) => (
+        <span className="text-xs text-muted-foreground">
+          {warehouseMap.get(r.warehouseId) ?? `${r.warehouseId.slice(0, 8)}...`}
+        </span>
+      ),
+    },
+    {
+      id: 'receivedDate',
+      header: 'Received Date',
+      sortable: true,
+      sortValue: (r) => r.receivedDate,
+      csvValue: (r) => r.receivedDate,
+      cell: (r) => <span className="tabular-nums text-xs text-muted-foreground">{r.receivedDate}</span>,
+    },
+    {
+      id: 'total',
+      header: 'Receipt Value',
+      align: 'right',
+      sortable: true,
+      sortValue: (r) => Number(r.total || 0),
+      csvValue: (r) => Number(r.total || 0),
+      cell: (r) => (
+        <span className="tabular-nums font-medium text-foreground">
+          {currency} {Number(r.total || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+        </span>
+      ),
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      sortable: true,
+      sortValue: (r) => r.status,
+      csvValue: (r) => r.status,
+      cell: (r) => <StatusBadge status={r.status} />,
+    },
+    {
+      id: 'actions',
+      header: 'Actions',
+      align: 'right',
+      hideable: false,
+      cell: (r) => (
+        <div className="flex justify-end">
+          {r.status === 'draft' ? (
+            <button
+              type="button"
+              className="row-action"
+              onClick={() => setReceiveTarget(r)}
+            >
+              Confirm Receipt
+            </button>
+          ) : (
+            <span className="text-[11px] text-muted-foreground">—</span>
+          )}
+        </div>
+      ),
+    },
+  ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-jt-text">Goods Receipts</h1>
-          <p className="text-jt-muted text-sm">
-            Track and manage goods received against purchase orders
-          </p>
+    <StandaloneShell
+      context={shell}
+      activeKey="goods-receipts"
+      breadcrumbs={[{ label: 'Procurement' }, { label: 'Goods Receipts' }]}
+      loading={loading}
+      error={error}
+      onRetry={loadData}
+    >
+      <PageHeader
+        eyebrow="Inbound Receiving"
+        title="Goods Receipts"
+        description="Verify incoming supplier shipments against purchase orders and confirm warehouse intake."
+        actions={
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => {
+              setFormError('');
+              setModalOpen(true);
+            }}
+          >
+            <Plus className="h-4 w-4" />
+            New Goods Receipt
+          </button>
+        }
+      />
+
+      {toast && (
+        <div className="toast-message mb-4 flex items-center justify-between gap-2" role="status">
+          <span>{toast}</span>
+          <button type="button" className="text-xs underline" onClick={() => setToast('')}>
+            Dismiss
+          </button>
         </div>
-        <button className="primary-button" onClick={() => setOpenForm(true)}>
-          <Plus size={14} /> Create Receipt
-        </button>
+      )}
+
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <MetricCard
+          label="Total Receipts"
+          value={receipts.length}
+          note="Logged inbound deliveries"
+          icon={<PackageCheck className="h-4 w-4" />}
+          tone="primary"
+        />
+        <MetricCard
+          label="Pending Inspection"
+          value={draftCount}
+          note="Draft receipts awaiting confirmation"
+          icon={<Clock className="h-4 w-4" />}
+          tone={draftCount > 0 ? 'warning' : 'neutral'}
+        />
+        <MetricCard
+          label="Completed"
+          value={completedCount}
+          note="Confirmed warehouse intake"
+          icon={<CheckCircle2 className="h-4 w-4" />}
+          tone="success"
+        />
       </div>
 
-      {openForm && (
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-          <div className="p-6 border-b border-jt-border/50">
-            <h3 className="text-lg font-semibold text-jt-text">Create Goods Receipt</h3>
-          </div>
-          <div className="p-6">
-            <form onSubmit={handleSubmit} className="space-y-5">
-              {error && (
-                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
-                  {error}
+      <DataTable
+        data={filteredReceipts}
+        columns={columns}
+        rowKey={(r) => r.id}
+        loading={loading}
+        error={error}
+        onRetry={loadData}
+        searchPlaceholder="Search receipts by number, PO, supplier..."
+        searchPredicate={(r, q) =>
+          [
+            r.number,
+            poMap.get(r.purchaseOrderId)?.number,
+            supplierMap.get(r.supplierId),
+            warehouseMap.get(r.warehouseId),
+            r.status,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+            .includes(q)
+        }
+        filters={[
+          {
+            id: 'status',
+            label: 'Filter by status',
+            value: statusFilter,
+            onChange: setStatusFilter,
+            options: [
+              { label: 'All statuses', value: 'all' },
+              { label: 'Draft', value: 'draft' },
+              { label: 'Completed', value: 'completed' },
+            ],
+          },
+        ]}
+        exportFilename="goods-receipts"
+        emptyTitle="No goods receipts logged"
+        emptyDescription="Create a goods receipt linked to an approved purchase order when stock arrives at a warehouse."
+        emptyAction={
+          <button type="button" className="primary-button" onClick={() => setModalOpen(true)}>
+            <Plus className="h-4 w-4" />
+            Log Goods Receipt
+          </button>
+        }
+      />
+
+      {modalOpen && (
+        <div className="modal-backdrop" onClick={() => !saving && setModalOpen(false)}>
+          <div
+            className="modal-card max-w-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="gr-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-border pb-3">
+              <div>
+                <h2 id="gr-modal-title" className="text-base font-semibold text-foreground">
+                  Create Goods Receipt
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  Select a purchase order to auto-fill vendor and warehouse details.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setModalOpen(false)}
+                disabled={saving}
+                aria-label="Close goods receipt modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {formError && (
+              <div className="mb-4 rounded-md border border-[var(--jt-danger-border)] bg-[var(--jt-danger-bg)] px-3 py-2 text-xs text-[var(--jt-danger-fg)]">
+                {formError}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <FormSection title="Receiving Reference">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <label htmlFor="gr-po" className="mb-1 block text-xs font-medium text-foreground">
+                      Purchase Order *
+                    </label>
+                    {pos.length > 0 ? (
+                      <select
+                        id="gr-po"
+                        className="h-9 w-full rounded-md border border-border bg-card px-2.5 text-xs text-foreground"
+                        value={form.purchaseOrderId}
+                        onChange={(e) => handleSelectPo(e.target.value)}
+                        required
+                      >
+                        <option value="">Select purchase order...</option>
+                        {pos.map((po) => (
+                          <option key={po.id} value={po.id}>
+                            {po.number} · {supplierMap.get(po.supplierId) ?? 'Supplier'} ({po.status})
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        id="gr-po"
+                        placeholder="Purchase Order ID"
+                        className="h-9 w-full rounded-md border border-border bg-card px-2.5 text-xs text-foreground"
+                        value={form.purchaseOrderId}
+                        onChange={(e) => setForm({ ...form, purchaseOrderId: e.target.value })}
+                        required
+                      />
+                    )}
+                  </div>
+
+                  <div>
+                    <label htmlFor="gr-sup" className="mb-1 block text-xs font-medium text-foreground">
+                      Supplier *
+                    </label>
+                    {suppliers.length > 0 ? (
+                      <select
+                        id="gr-sup"
+                        className="h-9 w-full rounded-md border border-border bg-card px-2.5 text-xs text-foreground"
+                        value={form.supplierId}
+                        onChange={(e) => setForm({ ...form, supplierId: e.target.value })}
+                        required
+                      >
+                        <option value="">Select supplier...</option>
+                        {suppliers.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        id="gr-sup"
+                        className="h-9 w-full rounded-md border border-border bg-card px-2.5 text-xs text-foreground"
+                        value={form.supplierId}
+                        onChange={(e) => setForm({ ...form, supplierId: e.target.value })}
+                        required
+                      />
+                    )}
+                  </div>
+
+                  <div>
+                    <label htmlFor="gr-wh" className="mb-1 block text-xs font-medium text-foreground">
+                      Warehouse *
+                    </label>
+                    {warehouses.length > 0 ? (
+                      <select
+                        id="gr-wh"
+                        className="h-9 w-full rounded-md border border-border bg-card px-2.5 text-xs text-foreground"
+                        value={form.warehouseId}
+                        onChange={(e) => setForm({ ...form, warehouseId: e.target.value })}
+                        required
+                      >
+                        <option value="">Select warehouse...</option>
+                        {warehouses.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        id="gr-wh"
+                        className="h-9 w-full rounded-md border border-border bg-card px-2.5 text-xs text-foreground"
+                        value={form.warehouseId}
+                        onChange={(e) => setForm({ ...form, warehouseId: e.target.value })}
+                        required
+                      />
+                    )}
+                  </div>
+
+                  <div>
+                    <label htmlFor="gr-date" className="mb-1 block text-xs font-medium text-foreground">
+                      Received Date
+                    </label>
+                    <input
+                      id="gr-date"
+                      type="date"
+                      className="h-9 w-full rounded-md border border-border bg-card px-2.5 text-xs text-foreground"
+                      value={form.receivedDate}
+                      onChange={(e) => setForm({ ...form, receivedDate: e.target.value })}
+                    />
+                  </div>
                 </div>
-              )}
-              {error && (
-                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
-                  {error}
-                </div>
-              )}
-              <div className="grid gap-4 md:grid-cols-2">
+
                 <div>
-                  <label
-                    htmlFor="purchaseOrderId"
-                    className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5"
-                  >
-                    Purchase Order ID
-                  </label>
-                  <input
-                    id="purchaseOrderId"
-                    name="purchaseOrderId"
-                    className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                    value={form.purchaseOrderId}
-                    onChange={(e) => setForm({ ...form, purchaseOrderId: e.target.value })}
-                    required
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="supplierId"
-                    className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5"
-                  >
-                    Supplier ID
-                  </label>
-                  <input
-                    id="supplierId"
-                    name="supplierId"
-                    className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                    value={form.supplierId}
-                    onChange={(e) => setForm({ ...form, supplierId: e.target.value })}
-                    required
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="warehouseId"
-                    className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5"
-                  >
-                    Warehouse ID
-                  </label>
-                  <input
-                    id="warehouseId"
-                    name="warehouseId"
-                    className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                    value={form.warehouseId}
-                    onChange={(e) => setForm({ ...form, warehouseId: e.target.value })}
-                    required
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="receivedDate"
-                    className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5"
-                  >
-                    Received Date
-                  </label>
-                  <input
-                    id="receivedDate"
-                    name="receivedDate"
-                    type="date"
-                    className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                    value={form.receivedDate}
-                    onChange={(e) => setForm({ ...form, receivedDate: e.target.value })}
-                  />
-                </div>
-                <div className="md:col-span-2">
-                  <label
-                    htmlFor="notes"
-                    className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5"
-                  >
-                    Notes
+                  <label htmlFor="gr-notes" className="mb-1 block text-xs font-medium text-foreground">
+                    Inspection Notes
                   </label>
                   <textarea
-                    id="notes"
-                    name="notes"
-                    className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
+                    id="gr-notes"
+                    rows={2}
+                    placeholder="Waybill number, condition notes, or discrepancy details..."
+                    className="w-full rounded-md border border-border bg-card px-3 py-2 text-xs text-foreground"
                     value={form.notes}
                     onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                    rows={3}
-                    placeholder="Optional notes about this receipt..."
                   />
                 </div>
-              </div>
-              <div className="flex gap-3 pt-4">
+              </FormSection>
+
+              <div className="flex justify-end gap-2 border-t border-border pt-4">
                 <button
                   type="button"
-                  className="button-secondary flex-1"
-                  onClick={() => setOpenForm(false)}
+                  className="button-secondary"
+                  onClick={() => setModalOpen(false)}
+                  disabled={saving}
                 >
                   Cancel
                 </button>
-                <button type="submit" className="primary-button flex-1" disabled={loading}>
-                  {loading ? 'Creating...' : 'Create Receipt'}
+                <button type="submit" className="primary-button" disabled={saving}>
+                  {saving ? 'Logging...' : 'Create Goods Receipt'}
                 </button>
               </div>
             </form>
           </div>
-        </section>
+        </div>
       )}
 
-      <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left">
-            <thead>
-              <tr className="border-b border-jt-border/50 bg-jt-surface/50 sticky top-0 z-10">
-                <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                  Receipt #
-                </th>
-                <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                  PO #
-                </th>
-                <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                  Supplier
-                </th>
-                <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                  Warehouse
-                </th>
-                <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                  Status
-                </th>
-                <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider">
-                  Total
-                </th>
-                <th className="px-4 py-3 text-xs font-semibold text-jt-muted uppercase tracking-wider text-right">
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-jt-border/50">
-              {goodsReceipts.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center">
-                    <p className="text-sm text-jt-muted">No goods receipts yet.</p>
-                  </td>
-                </tr>
-              ) : (
-                goodsReceipts.map((r: any) => (
-                  <tr key={r.id} className="hover:bg-jt-surface/50 transition-colors group">
-                    <td className="px-4 py-3">
-                      <span className="text-sm font-medium text-jt-text truncate block">
-                        {r.number}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-sm text-jt-text truncate max-w-[100px]">
-                      {r.purchaseOrderId}
-                    </td>
-                    <td className="px-4 py-3 text-sm text-jt-text truncate max-w-[120px]">
-                      {r.supplierId}
-                    </td>
-                    <td className="px-4 py-3 text-sm text-jt-text truncate max-w-[100px]">
-                      {r.warehouseId}
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-xs font-semibold border inline-block ${
-                          r.status === 'received'
-                            ? 'bg-green-100 text-green-700 border-green-200'
-                            : r.status === 'draft'
-                              ? 'bg-blue-100 text-blue-700 border-blue-200'
-                              : r.status === 'cancelled'
-                                ? 'bg-rose-100 text-rose-700 border-rose-200'
-                                : 'bg-indigo-100 text-indigo-700 border-indigo-200'
-                        }`}
-                      >
-                        {r.status}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-sm text-jt-text">{String(r.total)}</td>
-                    <td className="px-4 py-3 text-right">
-                      {r.status === 'draft' && (
-                        <button
-                          onClick={() => receiveReceipt(r.id)}
-                          className="row-action text-green-600 hover:bg-green-50 disabled:opacity-50"
-                          title="Receive"
-                        >
-                          Receive
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </div>
+      <ConfirmDialog
+        open={Boolean(receiveTarget)}
+        title="Confirm Goods Receipt"
+        description={`Mark goods receipt ${receiveTarget?.number} as completed? This finalizes warehouse intake confirmation.`}
+        confirmLabel="Confirm Receipt"
+        busy={receiving}
+        onConfirm={handleConfirmReceive}
+        onClose={() => setReceiveTarget(null)}
+      />
+    </StandaloneShell>
   );
 }

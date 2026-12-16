@@ -1,21 +1,31 @@
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
-import { getDashboardData } from '@/app/actions/finance';
+import { getDashboardData, getShellContext } from '@/app/actions/finance';
 import { Dashboard } from '@/components/dashboard';
 import { NoBusinessPrompt } from '@/components/no-business-prompt';
+import type { DashboardSection } from '@/components/erp/ErpShell';
 
-export default async function Page() {
+export default async function Page({
+  searchParams,
+}: {
+  searchParams?: Promise<{ section?: string }>;
+}) {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session?.user) redirect('/sign-in');
 
-  // Platform owners can still access the workspace dashboard directly.
-  // (Platform administration remains available at /platform.)
+  const resolvedParams = searchParams ? await searchParams : {};
 
-  // Ordinary business user - load business-scoped dashboard
   try {
-    const data = await getDashboardData();
-    return <Dashboard user={{ name: session.user.name, email: session.user.email }} data={data} />;
+    const [data, shellContext] = await Promise.all([getDashboardData(), getShellContext()]);
+    return (
+      <Dashboard
+        user={{ name: session.user.name, email: session.user.email }}
+        data={data}
+        shellContext={shellContext}
+        initialSection={resolvedParams.section as DashboardSection | undefined}
+      />
+    );
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unable to load your workspace.';
     if (

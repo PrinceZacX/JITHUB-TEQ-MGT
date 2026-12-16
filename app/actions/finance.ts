@@ -66,6 +66,7 @@ async function getUserContext(userId: string) {
   const [userRow] = await db
     .select({
       id: user.id,
+      name: user.name,
       email: user.email,
       platformOwner: user.platformOwner,
       emailVerified: user.emailVerified,
@@ -122,9 +123,18 @@ function safeDate(value: Date | string | null): string {
 export async function requireBusiness(businessId?: string) {
   loadEnv();
   const userId = await requireUser();
+  let preferredBusinessId: string | null = businessId || null;
+  if (!preferredBusinessId) {
+    try {
+      const cookieStore = await cookies();
+      preferredBusinessId = cookieStore.get('jithub_active_business')?.value || null;
+    } catch {
+      preferredBusinessId = null;
+    }
+  }
 
   // Platform owner: can access platform administration without a business.
-  // With a businessId, they explicitly select a business to operate in.
+  // With a businessId (or preferred active business cookie), they select a business to operate in.
   // Otherwise, auto-resolve from their active membership (if any) so the
   // workspace dashboard works out of the box.
   const userRow = await getUserContext(userId);
@@ -145,6 +155,21 @@ export async function requireBusiness(businessId?: string) {
         role: 'platform_owner',
         isPlatformOwner: true,
       };
+    }
+    if (preferredBusinessId) {
+      const [preferredBiz] = await db
+        .select({ id: businesses.id, status: businesses.status })
+        .from(businesses)
+        .where(and(eq(businesses.id, preferredBusinessId), eq(businesses.status, 'active')))
+        .limit(1);
+      if (preferredBiz) {
+        return {
+          userId,
+          businessId: preferredBiz.id,
+          role: 'platform_owner',
+          isPlatformOwner: true,
+        };
+      }
     }
     // Auto-resolve from active membership
     const [membership] = await db
@@ -177,15 +202,56 @@ export async function requireBusiness(businessId?: string) {
   }
 
   // Non-platform-owner users require a business context.
-  // When no businessId is provided, resolve from their active membership.
-  const targetBusinessId = businessId || null;
-  const whereClauses = [
+  // When no explicit businessId is provided, resolve from preferred cookie or active membership.
+  const baseWhereClauses = [
     eq(businessMemberships.userId, userId),
     eq(businesses.status, 'active'),
     eq(businessMemberships.status, 'active'),
     sql`${businessMemberships.deletedAt} IS NULL`,
   ];
-  if (targetBusinessId) whereClauses.push(eq(businessMemberships.businessId, targetBusinessId));
+
+  if (businessId) {
+    const [membership] = await db
+      .select({
+        id: businessMemberships.id,
+        businessId: businessMemberships.businessId,
+        userId: businessMemberships.userId,
+        role: businessMemberships.role,
+        businessStatus: businesses.status,
+      })
+      .from(businessMemberships)
+      .innerJoin(businesses, eq(businesses.id, businessMemberships.businessId))
+      .where(and(...baseWhereClauses, eq(businessMemberships.businessId, businessId)))
+      .limit(1);
+    if (!membership) throw new Error('You are not a member of this business.');
+    return {
+      userId,
+      businessId: membership.businessId,
+      role: membership.role as BusinessRole,
+    };
+  }
+
+  if (preferredBusinessId) {
+    const [preferredMembership] = await db
+      .select({
+        id: businessMemberships.id,
+        businessId: businessMemberships.businessId,
+        userId: businessMemberships.userId,
+        role: businessMemberships.role,
+        businessStatus: businesses.status,
+      })
+      .from(businessMemberships)
+      .innerJoin(businesses, eq(businesses.id, businessMemberships.businessId))
+      .where(and(...baseWhereClauses, eq(businessMemberships.businessId, preferredBusinessId)))
+      .limit(1);
+    if (preferredMembership) {
+      return {
+        userId,
+        businessId: preferredMembership.businessId,
+        role: preferredMembership.role as BusinessRole,
+      };
+    }
+  }
 
   const [membership] = await db
     .select({
@@ -197,23 +263,15 @@ export async function requireBusiness(businessId?: string) {
     })
     .from(businessMemberships)
     .innerJoin(businesses, eq(businesses.id, businessMemberships.businessId))
-    .where(and(...whereClauses))
+    .where(and(...baseWhereClauses))
     .limit(1);
   if (!membership) {
-    if (targetBusinessId) throw new Error('You are not a member of this business.');
     throw new Error('You are not a member of an active business.');
   }
   return {
     userId,
     businessId: membership.businessId,
-    role: membership.role as
-      | 'owner'
-      | 'administrator'
-      | 'finance_manager'
-      | 'accountant'
-      | 'sales_officer'
-      | 'cashier'
-      | 'viewer',
+    role: membership.role as BusinessRole,
   };
 }
 
@@ -426,6 +484,7 @@ export async function listBusinesses() {
 export async function setActiveBusiness(input: { businessId: string }) {
   const userId = await requireUser();
   loadEnv();
+  const userRow = await getUserContext(userId);
   const [membership] = await db
     .select({
       id: businessMemberships.id,
@@ -440,8 +499,8 @@ export async function setActiveBusiness(input: { businessId: string }) {
       ),
     )
     .limit(1);
-  if (!membership) throw new Error('You are not a member of this business.');
-  if (membership.deletedAt)
+  if (!membership && !userRow.platformOwner) throw new Error('You are not a member of this business.');
+  if (membership?.deletedAt)
     throw new Error('Membership has been removed. Contact the business owner.');
   const [business] = await db
     .select({ status: businesses.status })
@@ -450,12 +509,6 @@ export async function setActiveBusiness(input: { businessId: string }) {
     .limit(1);
   if (!business || business.status !== 'active') throw new Error('Business is not active.');
   await db.transaction(async (tx) => {
-    if (membership.deletedAt) {
-      await tx
-        .update(businessMemberships)
-        .set({ deletedAt: null, deletedBy: null, status: 'active' })
-        .where(eq(businessMemberships.id, membership.id));
-    }
     await insertAudit(
       tx,
       { userId, businessId: input.businessId },
@@ -466,7 +519,17 @@ export async function setActiveBusiness(input: { businessId: string }) {
       },
     );
   });
-  revalidatePath('/');
+  try {
+    const cookieStore = await cookies();
+    cookieStore.set('jithub_active_business', input.businessId, {
+      httpOnly: true,
+      sameSite: 'lax',
+      path: '/',
+    });
+  } catch {
+    // Ignore when called outside cookie-mutable context
+  }
+  revalidatePath('/', 'layout');
   return { success: true };
 }
 
@@ -2394,6 +2457,8 @@ export async function getDashboardData() {
   }
 
   return {
+    role: context.role,
+    isPlatformOwner: context.isPlatformOwner,
     business: business
       ? {
           id: business.id,
@@ -2458,6 +2523,103 @@ export async function getDashboardData() {
     },
     customerCount: allCustomers.length,
     trend,
+  };
+}
+
+export async function getShellContext() {
+  const context = await requireBusiness();
+  const userRow = await getUserContext(context.userId);
+  const businessList = userRow.platformOwner
+    ? await db
+        .select({
+          id: businesses.id,
+          name: businesses.name,
+          currency: businesses.currency,
+          status: businesses.status,
+          city: businesses.city,
+          country: businesses.country,
+          logoUrl: businesses.logoUrl,
+        })
+        .from(businesses)
+        .where(eq(businesses.status, 'active'))
+        .orderBy(desc(businesses.createdAt))
+    : await db
+        .select({
+          id: businesses.id,
+          name: businesses.name,
+          currency: businesses.currency,
+          status: businesses.status,
+          city: businesses.city,
+          country: businesses.country,
+          logoUrl: businesses.logoUrl,
+        })
+        .from(businesses)
+        .innerJoin(businessMemberships, eq(businessMemberships.businessId, businesses.id))
+        .where(
+          and(
+            eq(businessMemberships.userId, context.userId),
+            eq(businessMemberships.status, 'active'),
+            eq(businesses.status, 'active'),
+            sql`${businessMemberships.deletedAt} IS NULL`,
+          ),
+        )
+        .orderBy(desc(businesses.createdAt));
+
+  const activeBusiness =
+    businessList.find((b) => b.id === context.businessId) ?? businessList[0] ?? null;
+
+  let overdueInvoices = 0;
+  let draftInvoices = 0;
+  let pendingRefunds = 0;
+  let pendingPurchaseOrders = 0;
+
+  if (activeBusiness) {
+    const [invRows, refRows, poRows] = await Promise.all([
+      db
+        .select({ status: invoices.status })
+        .from(invoices)
+        .where(eq(invoices.businessId, activeBusiness.id)),
+      db
+        .select({ status: refunds.status })
+        .from(refunds)
+        .where(and(eq(refunds.businessId, activeBusiness.id), eq(refunds.status, 'pending'))),
+      db
+        .select({ status: purchaseOrders.status })
+        .from(purchaseOrders)
+        .where(
+          and(
+            eq(purchaseOrders.businessId, activeBusiness.id),
+            eq(purchaseOrders.status, 'draft'),
+          ),
+        ),
+    ]);
+    overdueInvoices = invRows.filter((i) => i.status === 'overdue').length;
+    draftInvoices = invRows.filter((i) => i.status === 'draft').length;
+    pendingRefunds = refRows.length;
+    pendingPurchaseOrders = poRows.length;
+  }
+
+  return {
+    user: {
+      id: userRow.id,
+      name: userRow.name,
+      email: userRow.email,
+    },
+    role: context.role as BusinessRole | 'platform_owner',
+    isPlatformOwner: Boolean(userRow.platformOwner),
+    activeBusiness,
+    businesses: businessList.map((b) => ({
+      id: b.id,
+      name: b.name,
+      currency: b.currency,
+      status: b.status,
+    })),
+    alerts: {
+      overdueInvoices,
+      draftInvoices,
+      pendingRefunds,
+      pendingPurchaseOrders,
+    },
   };
 }
 

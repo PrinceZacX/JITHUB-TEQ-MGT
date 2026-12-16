@@ -1,313 +1,470 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { Plus, Mail, UserPlus, X, RefreshCw, Eye, Edit, Users } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Mail, Plus, RefreshCw, ShieldCheck, UserCheck, Users, X } from 'lucide-react';
+import { getShellContext } from '@/app/actions/finance';
 import {
-  listBusinessInvitations,
   createBusinessInvitation,
-  revokeBusinessInvitation,
-  resendBusinessInvitation,
+  listBusinessInvitations,
   listServiceDeskMembers,
+  resendBusinessInvitation,
+  revokeBusinessInvitation,
 } from '@/app/actions/service-desk';
+import { PageHeader, type ErpShellContext } from '@/components/erp/ErpShell';
+import { StandaloneShell } from '@/components/erp/StandaloneShell';
+import { MetricCard } from '@/components/erp/MetricCard';
+import { StatusBadge } from '@/components/erp/StatusBadge';
+import { DataTable, type DataColumn } from '@/components/erp/DataTable';
+import { ConfirmDialog } from '@/components/erp/ConfirmDialog';
+import { FormSection } from '@/components/erp/WorkflowWidgets';
+
+type InviteRole =
+  | 'owner'
+  | 'administrator'
+  | 'finance_manager'
+  | 'accountant'
+  | 'sales_officer'
+  | 'cashier'
+  | 'viewer';
+
+const ROLE_OPTIONS: Array<{ value: InviteRole; label: string }> = [
+  { value: 'viewer', label: 'Viewer (Read-Only Portal)' },
+  { value: 'cashier', label: 'Cashier (Payments)' },
+  { value: 'sales_officer', label: 'Sales Officer' },
+  { value: 'accountant', label: 'Accountant' },
+  { value: 'finance_manager', label: 'Finance Manager' },
+  { value: 'administrator', label: 'Administrator' },
+  { value: 'owner', label: 'Owner (Full Access)' },
+];
 
 export default function ServiceDeskClientsPage() {
+  const [shell, setShell] = useState<ErpShellContext | null>(null);
   const [clients, setClients] = useState<any[]>([]);
   const [invitations, setInvitations] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [openInviteForm, setOpenInviteForm] = useState(false);
-  type InviteRole =
-    | 'owner'
-    | 'administrator'
-    | 'finance_manager'
-    | 'accountant'
-    | 'sales_officer'
-    | 'cashier'
-    | 'viewer';
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState('');
 
+  const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteForm, setInviteForm] = useState<{
     email: string;
     role: InviteRole;
     expiresInDays: number;
   }>({ email: '', role: 'viewer', expiresInDays: 7 });
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
 
-  async function loadData() {
+  const [revokeTarget, setRevokeTarget] = useState<any | null>(null);
+  const [revoking, setRevoking] = useState(false);
+
+  const loadData = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
-      const [clientsData, invitesData] = await Promise.all([
+      const [ctx, clientsData, invitesData] = await Promise.all([
+        getShellContext(),
         listServiceDeskMembers(),
         listBusinessInvitations(),
       ]);
+      setShell(ctx);
       setClients(clientsData.filter((c) => c.status === 'active'));
       setInvitations(invitesData);
     } catch (err) {
-      console.error('Failed to load clients:', err);
+      setError(err instanceof Error ? err.message : 'Unable to load portal clients.');
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(''), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   async function handleInviteSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSubmitting(true);
+    setFormError('');
     try {
       await createBusinessInvitation(inviteForm);
-      setOpenInviteForm(false);
+      setInviteOpen(false);
       setInviteForm({ email: '', role: 'viewer', expiresInDays: 7 });
+      setToast(`Invitation sent to ${inviteForm.email}.`);
       await loadData();
-    } catch (err: any) {
-      alert(err.message || 'Failed to send invitation');
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Failed to send invitation.');
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function handleRevoke(invitationId: string) {
-    if (!confirm('Revoke this invitation?')) return;
-    try {
-      await revokeBusinessInvitation(invitationId);
-      await loadData();
-    } catch (err: any) {
-      alert(err.message || 'Failed to revoke invitation');
-    }
-  }
-
-  async function handleResend(invitationId: string) {
+  async function handleResend(invitationId: string, email: string) {
     try {
       await resendBusinessInvitation(invitationId);
+      setToast(`Resent invitation to ${email}.`);
       await loadData();
-    } catch (err: any) {
-      alert(err.message || 'Failed to resend invitation');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to resend invitation.');
     }
   }
 
-  const roleOptions = [
-    { value: 'viewer', label: 'Viewer (read-only)' },
-    { value: 'cashier', label: 'Cashier (payments)' },
-    { value: 'sales_officer', label: 'Sales Officer' },
-    { value: 'accountant', label: 'Accountant' },
-    { value: 'finance_manager', label: 'Finance Manager' },
-    { value: 'administrator', label: 'Administrator' },
-    { value: 'owner', label: 'Owner (full access)' },
+  async function handleConfirmRevoke() {
+    if (!revokeTarget) return;
+    setRevoking(true);
+    try {
+      await revokeBusinessInvitation(revokeTarget.id);
+      setToast(`Revoked invitation for ${revokeTarget.email}.`);
+      setRevokeTarget(null);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to revoke invitation.');
+    } finally {
+      setRevoking(false);
+    }
+  }
+
+  const clientColumns: DataColumn<any>[] = [
+    {
+      id: 'name',
+      header: 'Member',
+      sortable: true,
+      sortValue: (c) => c.userName || c.userEmail || '',
+      csvValue: (c) => `${c.userName || ''} (${c.userEmail || ''})`,
+      cell: (c) => (
+        <div className="flex items-center gap-2.5">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent text-xs font-semibold text-accent-foreground">
+            {(c.userName || c.userEmail || 'U').charAt(0).toUpperCase()}
+          </span>
+          <div>
+            <div className="font-medium text-foreground">{c.userName || 'Portal User'}</div>
+            <div className="text-[11px] text-muted-foreground">{c.userEmail || '—'}</div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: 'role',
+      header: 'Role',
+      sortable: true,
+      sortValue: (c) => c.role,
+      csvValue: (c) => c.role,
+      cell: (c) => (
+        <span className="text-xs font-medium capitalize text-foreground">
+          {String(c.role).replaceAll('_', ' ')}
+        </span>
+      ),
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      sortable: true,
+      sortValue: (c) => c.status,
+      csvValue: (c) => c.status,
+      cell: (c) => <StatusBadge status={c.status} />,
+    },
   ];
 
-  const statusColors: Record<string, string> = {
-    active: 'bg-green-100 text-green-700 border-green-200',
-    suspended: 'bg-amber-100 text-amber-700 border-amber-200',
-    removed: 'bg-rose-100 text-rose-700 border-rose-200',
-    pending: 'bg-blue-100 text-blue-700 border-blue-200',
-    accepted: 'bg-green-100 text-green-700 border-green-200',
-    expired: 'bg-rose-100 text-rose-700 border-rose-200',
-    revoked: 'bg-slate-100 text-slate-700 border-slate-200',
-  };
+  const inviteColumns: DataColumn<any>[] = [
+    {
+      id: 'email',
+      header: 'Invited Email',
+      sortable: true,
+      sortValue: (i) => i.email,
+      csvValue: (i) => i.email,
+      cell: (i) => <span className="font-medium text-foreground">{i.email}</span>,
+    },
+    {
+      id: 'role',
+      header: 'Role',
+      sortable: true,
+      sortValue: (i) => i.role,
+      csvValue: (i) => i.role,
+      cell: (i) => (
+        <span className="text-xs capitalize text-muted-foreground">
+          {String(i.role).replaceAll('_', ' ')}
+        </span>
+      ),
+    },
+    {
+      id: 'expiresAt',
+      header: 'Expires',
+      sortable: true,
+      sortValue: (i) => String(i.expiresAt),
+      csvValue: (i) => new Date(i.expiresAt).toISOString().slice(0, 10),
+      cell: (i) => (
+        <span className="tabular-nums text-xs text-muted-foreground">
+          {new Date(i.expiresAt).toLocaleDateString()}
+        </span>
+      ),
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      sortable: true,
+      sortValue: (i) => i.status,
+      csvValue: (i) => i.status,
+      cell: (i) => <StatusBadge status={i.status} />,
+    },
+    {
+      id: 'actions',
+      header: 'Actions',
+      align: 'right',
+      hideable: false,
+      cell: (i) => (
+        <div className="flex items-center justify-end gap-1.5">
+          {i.status === 'pending' ? (
+            <>
+              <button
+                type="button"
+                className="row-action inline-flex items-center gap-1"
+                onClick={() => handleResend(i.id, i.email)}
+              >
+                <RefreshCw className="h-3 w-3" />
+                Resend
+              </button>
+              <button
+                type="button"
+                className="row-action danger"
+                onClick={() => setRevokeTarget(i)}
+              >
+                Revoke
+              </button>
+            </>
+          ) : (
+            <span className="text-[11px] text-muted-foreground">—</span>
+          )}
+        </div>
+      ),
+    },
+  ];
+
+  const pendingCount = invitations.filter((i) => i.status === 'pending').length;
 
   return (
-    <div className="space-y-6 md:space-y-12">
-      <header className="flex flex-col items-start justify-between gap-4 md:flex-row md:items-center">
-        <div className="flex-1">
-          <h1 className="text-2xl md:text-[34px] font-bold text-jt-text">
-            Client Management
-          </h1>
-          <p className="text-jt-muted text-sm">
-            Manage client access and invitations to your service desk
-          </p>
-        </div>
-        <button
-          className="primary-button px-4 py-2.5 text-sm font-medium min-h-[44px] min-w-[44px]"
-          onClick={() => setOpenInviteForm(true)}
-        >
-          <Plus size={14} /> Invite Client
-        </button>
-      </header>
+    <StandaloneShell
+      context={shell}
+      activeKey="service-desk-clients"
+      breadcrumbs={[{ label: 'Service Desk', href: '/service-desk' }, { label: 'Portal Clients' }]}
+      loading={loading}
+      error={error}
+      onRetry={loadData}
+    >
+      <PageHeader
+        eyebrow="Portal Access"
+        title="Portal Clients & Invitations"
+        description="Provision external client access and track workspace invitations."
+        actions={
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => {
+              setFormError('');
+              setInviteOpen(true);
+            }}
+          >
+            <Plus className="h-4 w-4" />
+            Invite Client
+          </button>
+        }
+      />
 
-      {openInviteForm && (
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-          <div className="p-6 border-b border-jt-border/50">
-            <h3 className="text-lg font-semibold text-jt-text">Invite New Client</h3>
-          </div>
-          <div className="p-4">
-            <form onSubmit={handleInviteSubmit} className="space-y-5">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {toast && (
+        <div className="toast-message mb-4 flex items-center justify-between gap-2" role="status">
+          <span>{toast}</span>
+          <button type="button" className="text-xs underline" onClick={() => setToast('')}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <MetricCard
+          label="Active Members"
+          value={clients.length}
+          note="Provisioned workspace users"
+          icon={<UserCheck className="h-4 w-4" />}
+          tone="success"
+        />
+        <MetricCard
+          label="Pending Invitations"
+          value={pendingCount}
+          note="Awaiting acceptance"
+          icon={<Mail className="h-4 w-4" />}
+          tone={pendingCount > 0 ? 'warning' : 'neutral'}
+        />
+        <MetricCard
+          label="Total Invitations"
+          value={invitations.length}
+          note="Historical invite ledger"
+          icon={<Users className="h-4 w-4" />}
+          tone="primary"
+        />
+      </div>
+
+      <div className="space-y-8">
+        <section>
+          <h2 className="mb-3 text-base font-semibold text-foreground">Active Members & Clients</h2>
+          <DataTable
+            data={clients}
+            columns={clientColumns}
+            rowKey={(c) => c.id}
+            loading={loading}
+            error={error}
+            onRetry={loadData}
+            searchPlaceholder="Search active members..."
+            exportFilename="service-desk-clients"
+            emptyTitle="No active client members"
+            emptyDescription="Send an invitation to grant portal access to a client contact."
+          />
+        </section>
+
+        <section>
+          <h2 className="mb-3 text-base font-semibold text-foreground">Client Invitations</h2>
+          <DataTable
+            data={invitations}
+            columns={inviteColumns}
+            rowKey={(i) => i.id}
+            loading={loading}
+            error={error}
+            onRetry={loadData}
+            searchPlaceholder="Search invitations by email or status..."
+            exportFilename="service-desk-invitations"
+            emptyTitle="No invitations sent"
+            emptyDescription="Invite clients or team members to collaborate on support tickets."
+            emptyAction={
+              <button type="button" className="primary-button" onClick={() => setInviteOpen(true)}>
+                <Plus className="h-4 w-4" />
+                Send First Invitation
+              </button>
+            }
+          />
+        </section>
+      </div>
+
+      {inviteOpen && (
+        <div className="modal-backdrop" onClick={() => !submitting && setInviteOpen(false)}>
+          <div
+            className="modal-card max-w-lg"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sd-invite-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-border pb-3">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-[var(--jt-teal)]" />
+                <h2 id="sd-invite-title" className="text-base font-semibold text-foreground">
+                  Invite Portal Client
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setInviteOpen(false)}
+                disabled={submitting}
+                aria-label="Close invite modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {formError && (
+              <div className="mb-4 rounded-md border border-[var(--jt-danger-border)] bg-[var(--jt-danger-bg)] px-3 py-2 text-xs text-[var(--jt-danger-fg)]">
+                {formError}
+              </div>
+            )}
+
+            <form onSubmit={handleInviteSubmit} className="space-y-4">
+              <FormSection title="Invitation Settings">
                 <div>
-                  <label className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5">
-                    Email Address
+                  <label htmlFor="sd-inv-email" className="mb-1 block text-xs font-medium text-foreground">
+                    Email Address *
                   </label>
                   <input
+                    id="sd-inv-email"
                     type="email"
                     required
-                    className="w-full border border-jt-border rounded-lg px-3 py-2.5 bg-jt-surface text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
+                    placeholder="client@organisation.com"
+                    className="h-9 w-full rounded-md border border-border bg-card px-3 text-xs text-foreground"
                     value={inviteForm.email}
                     onChange={(e) => setInviteForm({ ...inviteForm, email: e.target.value })}
-                    placeholder="client@example.com"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5">
-                    Role
-                  </label>
-                  <select
-                    className="w-full border border-jt-border rounded-lg bg-jt-surface px-3 py-2.5 text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                    value={inviteForm.role}
-                    onChange={(e) =>
-                      setInviteForm({
-                        ...inviteForm,
-                        role: e.target.value as InviteRole,
-                      })
-                    }
-                  >
-                    {roleOptions.map((r) => (
-                      <option key={r.value} value={r.value}>
-                        {r.label}
-                      </option>
-                    ))}
-                  </select>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="sd-inv-role" className="mb-1 block text-xs font-medium text-foreground">
+                      Assigned Role
+                    </label>
+                    <select
+                      id="sd-inv-role"
+                      className="h-9 w-full rounded-md border border-border bg-card px-2.5 text-xs text-foreground"
+                      value={inviteForm.role}
+                      onChange={(e) =>
+                        setInviteForm({ ...inviteForm, role: e.target.value as InviteRole })
+                      }
+                    >
+                      {ROLE_OPTIONS.map((r) => (
+                        <option key={r.value} value={r.value}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="sd-inv-exp" className="mb-1 block text-xs font-medium text-foreground">
+                      Expires In (Days)
+                    </label>
+                    <input
+                      id="sd-inv-exp"
+                      type="number"
+                      min={1}
+                      max={30}
+                      className="h-9 w-full rounded-md border border-border bg-card px-3 text-xs text-foreground tabular-nums"
+                      value={inviteForm.expiresInDays}
+                      onChange={(e) =>
+                        setInviteForm({
+                          ...inviteForm,
+                          expiresInDays: parseInt(e.target.value, 10) || 7,
+                        })
+                      }
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-jt-muted uppercase tracking-wider mb-1.5">
-                    Expires In (Days)
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="30"
-                    className="w-full border border-jt-border rounded-lg bg-jt-surface px-3 py-2.5 text-sm focus:border-jt-teal focus:ring-1 focus:ring-jt-teal"
-                    value={inviteForm.expiresInDays}
-                    onChange={(e) =>
-                      setInviteForm({
-                        ...inviteForm,
-                        expiresInDays: parseInt(e.target.value) || 7,
-                      })
-                    }
-                  />
-                </div>
-              </div>
-              <div className="flex gap-3 pt-4">
+              </FormSection>
+
+              <div className="flex justify-end gap-2 border-t border-border pt-4">
                 <button
                   type="button"
-                  className="button-secondary flex-1"
-                  onClick={() => setOpenInviteForm(false)}
+                  className="button-secondary"
+                  onClick={() => setInviteOpen(false)}
+                  disabled={submitting}
                 >
-                  <X size={14} /> Cancel
+                  Cancel
                 </button>
-                <button type="submit" className="primary-button flex-1" disabled={submitting}>
+                <button type="submit" className="primary-button" disabled={submitting}>
                   {submitting ? 'Sending...' : 'Send Invitation'}
                 </button>
               </div>
             </form>
           </div>
-        </section>
+        </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Active Client Members */}
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-          <div className="p-6 border-b border-jt-border/50">
-            <h3 className="text-lg font-semibold text-jt-text">Active Client Members</h3>
-          </div>
-          <div className="p-4">
-            {clients.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-10 text-center">
-                <Users size={32} className="text-jt-muted/50 mb-3" />
-                <p className="text-sm text-jt-muted">No active client members yet.</p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {clients.map((client) => (
-                  <div
-                    key={client.id}
-                    className="flex items-center justify-between p-4 rounded-lg border border-jt-border hover:border-jt-teal/30 transition-colors bg-jt-surface"
-                  >
-                    <div className="flex items-center gap-4">
-                      <div className="w-10 h-10 rounded-full bg-blue-50 flex items-center justify-center">
-                        <span className="text-blue-600 font-medium">
-                          {client.name?.charAt(0) || 'U'}
-                        </span>
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-jt-text truncate">{client.name}</p>
-                        <p className="text-xs text-jt-muted truncate">{client.email}</p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      <span
-                        className={`px-2 py-0.5 rounded text-xs font-semibold border ${statusColors[client.role] || statusColors.active}`}
-                      >
-                        {client.role}
-                        {client.status !== 'active' ? ` • ${client.status}` : ''}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* Pending Invitations */}
-        <section className="border border-jt-border rounded-[var(--jt-radius)] bg-jt-surface shadow-sm">
-          <div className="p-6 border-b border-jt-border/50">
-            <h3 className="text-lg font-semibold text-jt-text">Pending Invitations</h3>
-          </div>
-          <div className="p-4">
-            {invitations.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-10 text-center">
-                <Mail size={32} className="text-jt-muted/50 mb-3" />
-                <p className="text-sm text-jt-muted">No pending invitations.</p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {invitations.map((inv) => (
-                  <div
-                    key={inv.id}
-                    className="flex items-center justify-between p-4 rounded-lg border border-jt-border hover:border-jt-teal/30 transition-colors bg-jt-surface"
-                  >
-                    <div className="flex items-center gap-4">
-                      <div className="w-10 h-10 rounded-full bg-purple-50 flex items-center justify-center">
-                        <Mail size={18} className="text-purple-600" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-jt-text truncate">{inv.email}</p>
-                        <p className="text-xs text-jt-muted truncate">
-                          Role: {inv.role} • Expires: {new Date(inv.expiresAt).toLocaleDateString()}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      <span
-                        className={`px-2 py-0.5 rounded text-xs font-semibold border ${statusColors[inv.status] || statusColors.pending}`}
-                      >
-                        {inv.status}
-                      </span>
-                      {inv.status === 'pending' && (
-                        <div className="flex items-center gap-1">
-                          <button
-                            onClick={() => handleResend(inv.id)}
-                            className="row-action text-jt-primary hover:bg-jt-surface/50"
-                            title="Resend"
-                          >
-                            <RefreshCw size={14} />
-                          </button>
-                          <button
-                            onClick={() => handleRevoke(inv.id)}
-                            className="row-action text-rose-600 hover:bg-rose-50"
-                            title="Revoke"
-                          >
-                            <X size={14} />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-      </div>
-    </div>
+      <ConfirmDialog
+        open={Boolean(revokeTarget)}
+        title="Revoke Client Invitation"
+        description={`Revoke the pending invitation for ${revokeTarget?.email}? The invite link will no longer work.`}
+        confirmLabel="Revoke Invitation"
+        destructive
+        busy={revoking}
+        onConfirm={handleConfirmRevoke}
+        onClose={() => setRevokeTarget(null)}
+      />
+    </StandaloneShell>
   );
 }
