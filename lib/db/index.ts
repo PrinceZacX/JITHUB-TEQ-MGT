@@ -1,20 +1,40 @@
 import { Pool } from 'pg';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
+import * as schema from './schema';
 
 const isNeon = process.env.DATABASE_URL?.includes('sslmode=require');
 
-export const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  max: 10,
-  idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 10000,
-  ssl: isNeon
-    ? { rejectUnauthorized: false }
-    : undefined,
-});
+let pool: Pool;
+let db: NodePgDatabase<typeof schema>;
 
-pool.on('error', (err) => {
-  console.error('Unexpected database pool error:', err);
-});
+if (!process.env.DATABASE_URL) {
+  throw new Error(
+    'DATABASE_URL is not configured. Set DATABASE_URL environment variable before starting the application.'
+  );
+}
+
+try {
+  pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    max: 10,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 10000,
+    ssl: isNeon
+      ? { rejectUnauthorized: false }
+      : undefined,
+  });
+
+  pool.on('error', (err) => {
+    console.error('Unexpected database pool error:', err);
+  });
+
+  db = drizzle(pool, { schema });
+} catch (error) {
+  console.error('Failed to connect to database:', error);
+  throw error;
+}
+
+export { pool, db };
 
 export async function query(text: string, params?: unknown[]) {
   const start = Date.now();

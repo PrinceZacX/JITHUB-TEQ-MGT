@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main, feat/jithub-teq-completion, "release/**"]
+  pull_request:
+    branches: [main, "release/**"]
+
+# Use the central Ubuntu self-hosted runner per JITHUB engineering policy.
+# Never fall back to GitHub-hosted runners without explicit approval.
+env:
+  JITHUB_CI_BIN: /home/jithub/.local/bin/jithub-ci-slot
+
+jobs:
+  ci:
+    runs-on: [self-hosted, ubuntu, jithub]
+    timeout-minutes: 30
+
+    steps:
+      - name: Acquire host CI slot
+        id: ci_slot
+        run: |
+          "$JITHUB_CI_BIN" acquire \
+            --class normal \
+            --repo "${{ github.event.repository.name }}" \
+            --job "${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}" \
+            --timeout 900 >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate formatting without blocking on legacy debt
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BASE_SHA: ${{ github.event.before }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.sha }}
+        run: node scripts/check-formatting.mjs
+
+      - name: Run ESLint
+        run: pnpm exec eslint "app/**/*.ts" "app/**/*.tsx" "lib/**/*.ts" "components/**/*.tsx"
+
+      - name: Run TypeScript checks
+        run: pnpm exec tsc --noEmit
+
+      - name: Run unit tests
+        run: pnpm test
+
+      - name: Validate lockfile consistency
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate migrations
+        run: pnpm exec drizzle-kit check
+
+      - name: Build the application
+        run: pnpm build
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nextjs-build
+          path: .next
+          retention-days: 1
+
+      - name: Release host CI slot
+        if: always() && steps.ci_slot.outputs.JITHUB_CI_TOKEN != ''
+        run: |
+          "$JITHUB_CI_BIN" release "${{ steps.ci_slot.outputs.JITHUB_CI_TOKEN }}"
